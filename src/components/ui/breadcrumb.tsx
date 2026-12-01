@@ -82,7 +82,10 @@ function BreadcrumbSeparator({
       data-slot="breadcrumb-separator"
       role="presentation"
       aria-hidden="true"
-      className={cn("[&>svg]:size-3.5", className)}
+      className={cn(
+        "inline-flex items-center justify-center self-center align-middle leading-none [&>svg]:size-3.5 [&>svg]:shrink-0",
+        className
+      )}
       {...props}
     >
       {children ?? (
