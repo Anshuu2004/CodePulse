@@ -45,4 +45,20 @@ describe("Button & CopyButton Component", () => {
     expect(await screen.findByTestId("copy-icon-check")).toBeInTheDocument();
     expect(onCopySuccess).toHaveBeenCalled();
   });
+
+  it("enforces disabled:cursor-not-allowed across all Button variants (#5724)", () => {
+    const variants = ["default", "outline", "secondary", "ghost", "destructive", "link"] as const;
+    for (const variant of variants) {
+      const { unmount } = render(
+        <Button variant={variant} disabled>
+          Disabled {variant}
+        </Button>,
+      );
+      const btn = screen.getByRole("button", { name: `Disabled ${variant}` });
+      expect(btn).toBeDisabled();
+      expect(btn.className).toContain("disabled:cursor-not-allowed");
+      expect(btn.className).toContain("aria-disabled:cursor-not-allowed");
+      unmount();
+    }
+  });
 });
