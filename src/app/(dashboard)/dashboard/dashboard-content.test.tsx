@@ -4,6 +4,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DashboardContent } from "./dashboard-content";
 import { LAST_SYNC_STORAGE_KEY, SYNC_COOLDOWN_MS } from "@/hooks/api/use-sync";
+import { useCurrentUser } from "@/hooks/api/use-auth";
 import { apiClient } from "@/lib/api-client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -149,5 +150,37 @@ describe("DashboardContent - Manual Sync with GitHub (#76)", () => {
     await waitFor(() => {
       expect(apiClient.post).toHaveBeenCalledWith("/sync");
     });
+  });
+
+  it("renders actionable sign-in and retry fallback instead of an infinite spinner when currentUser is null", () => {
+    const refetchMock = vi.fn();
+    vi.mocked(useCurrentUser).mockReturnValueOnce({
+      data: null,
+      isLoading: false,
+      isError: false,
+      refetch: refetchMock,
+    } as unknown as ReturnType<typeof useCurrentUser>);
+
+    renderWithProviders(<DashboardContent />);
+
+    expect(screen.getByTestId("dashboard-profile-fallback")).toBeInTheDocument();
+    expect(screen.getByText(/Sign in to view your dashboard/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Sign in/i })).toHaveAttribute("href", "/login");
+
+    fireEvent.click(screen.getByRole("button", { name: /Retry/i }));
+    expect(refetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("renders error copy in fallback when profile query fails", () => {
+    vi.mocked(useCurrentUser).mockReturnValueOnce({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+    } as unknown as ReturnType<typeof useCurrentUser>);
+
+    renderWithProviders(<DashboardContent />);
+
+    expect(screen.getByText(/Unable to load developer profile/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Sign in/i })).toHaveAttribute("href", "/login");
   });
 });

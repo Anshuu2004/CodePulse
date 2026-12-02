@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { StaggerContainer, StaggerItem } from "@/components/animations/page-transition";
 import { DeveloperRatingCard } from "@/components/cards/developer-rating-card";
 import { ChallengeCard } from "@/components/cards/challenge-card";
@@ -15,7 +16,7 @@ import { useActiveChallenges } from "@/hooks/api/use-challenges";
 import { useLeaderboardInfinite } from "@/hooks/api/use-leaderboard";
 import { useSyncGitHub } from "@/hooks/api/use-sync";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { GitCommit, GitPullRequest, Flame, Star, Loader2, Trophy, Swords, RefreshCw, ClipboardList, type LucideIcon } from "lucide-react";
+import { AlertCircle, GitCommit, GitPullRequest, Flame, Star, Loader2, Trophy, Swords, RefreshCw, ClipboardList, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const iconMap: Record<string, LucideIcon> = {
@@ -27,7 +28,7 @@ const iconMap: Record<string, LucideIcon> = {
 
 export function DashboardContent() {
   const [standupOpen, setStandupOpen] = useState(false);
-  const { data: currentUser, isLoading } = useCurrentUser();
+  const { data: currentUser, isLoading, isError, refetch } = useCurrentUser();
   const { data: challengesData } = useActiveChallenges();
   const { data: leaderboardData, isLoading: isLeaderboardLoading } = useLeaderboardInfinite("friends", 5);
   const {
@@ -52,9 +53,46 @@ export function DashboardContent() {
 
   if (!currentUser) {
     return (
-      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
-        <Loader2 className="h-8 w-8 animate-spin text-purple-500" />
-        <p className="text-sm text-slate-400">Loading developer profile...</p>
+      <div
+        role="alert"
+        data-testid="dashboard-profile-fallback"
+        className="flex min-h-[60vh] items-center justify-center px-4"
+      >
+        <div className="glass-card max-w-md w-full rounded-[24px] p-8 border border-white/10 text-center space-y-5">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-bold text-white">
+              {isError ? "Unable to load developer profile" : "Sign in to view your dashboard"}
+            </h2>
+            <p className="text-sm text-slate-400">
+              {isError
+                ? "We couldn't reach the profile service right now. Please try again or sign back in."
+                : "Your session is unavailable or has expired. Sign in to load your developer metrics."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            {refetch && (
+              <button
+                type="button"
+                onClick={() => {
+                  void refetch();
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-sm font-medium text-white transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-4 h-4" />
+                Retry
+              </button>
+            )}
+            <Link
+              href="/login"
+              className="inline-flex items-center justify-center px-5 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-semibold transition-colors"
+            >
+              Sign in
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
