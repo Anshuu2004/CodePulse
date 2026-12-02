@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { toast } from "sonner";
-import { BattleSocketProvider } from "./battle-socket-provider";
+import { BattleSocketProvider, useBattleSocketStatus } from "./battle-socket-provider";
 import { WebSocketStatusIndicator } from "./websocket-status-indicator";
 
 type Listener = (...args: unknown[]) => void;
@@ -83,5 +83,19 @@ describe("battle socket status", () => {
     emit(socketListeners, "disconnect", "io client disconnect");
     expect(toast.warning).not.toHaveBeenCalled();
     expect(socket.connect).toHaveBeenCalledOnce();
+  });
+
+  it("exposes a non-null reactive socket instance from context state on mount", () => {
+    function SocketConsumer() {
+      const { socket: ctxSocket } = useBattleSocketStatus();
+      return <span data-testid="has-socket">{ctxSocket === socket ? "ready" : "none"}</span>;
+    }
+
+    render(
+      <BattleSocketProvider>
+        <SocketConsumer />
+      </BattleSocketProvider>
+    );
+    expect(screen.getByTestId("has-socket")).toHaveTextContent("ready");
   });
 });

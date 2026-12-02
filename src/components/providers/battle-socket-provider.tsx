@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Socket } from "socket.io-client";
 import { toast } from "sonner";
 import { createBattleSocket, MAX_RECONNECT_ATTEMPTS } from "@/lib/socket-client";
@@ -19,13 +19,14 @@ const BattleSocketContext = createContext<BattleSocketContextValue | null>(null)
 export function BattleSocketProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<BattleSocketStatus>("connecting");
   const [attempt, setAttempt] = useState(0);
-  const socketRef = useRef<Socket | null>(null);
+  const [socket] = useState<Socket | null>(() =>
+    typeof window === "undefined" ? null : createBattleSocket()
+  );
   const hasConnected = useRef(false);
   const lostConnection = useRef(false);
 
   useEffect(() => {
-    const socket = createBattleSocket();
-    socketRef.current = socket;
+    if (!socket) return;
 
     const onConnect = () => {
       if (hasConnected.current && lostConnection.current) {
@@ -50,7 +51,7 @@ export function BattleSocketProvider({ children }: { children: React.ReactNode }
     };
 
     const onConnectError = () => {
-      setStatus((current) => current === "disconnected" ? current : "reconnecting");
+      setStatus((current) => (current === "disconnected" ? current : "reconnecting"));
     };
     const onReconnectAttempt = (nextAttempt: number) => {
       setStatus("reconnecting");
@@ -75,20 +76,23 @@ export function BattleSocketProvider({ children }: { children: React.ReactNode }
       socket.io.off("reconnect_attempt", onReconnectAttempt);
       socket.io.off("reconnect_failed", onReconnectFailed);
       socket.disconnect();
-      socketRef.current = null;
     };
-  }, []);
+  }, [socket]);
 
   const retry = useCallback(() => {
-    const socket = socketRef.current;
     if (!socket || socket.connected) return;
     setAttempt(0);
     setStatus("connecting");
     socket.connect();
-  }, []);
+  }, [socket]);
+
+  const contextValue = useMemo(
+    () => ({ status, attempt, retry, socket }),
+    [status, attempt, retry, socket]
+  );
 
   return (
-    <BattleSocketContext.Provider value={{ status, attempt, retry, socket: socketRef.current }}>
+    <BattleSocketContext.Provider value={contextValue}>
       {children}
     </BattleSocketContext.Provider>
   );
