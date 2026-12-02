@@ -52,46 +52,61 @@ export const RepositorySunburstMap: React.FC<RepositorySunburstMapProps> = ({
     const items = activeNode.children.length > 0 ? activeNode.children : [activeNode];
     const totalW =
       items.reduce((acc, item) => acc + Math.max(1, item.totalDecayedWeight), 0) || 1;
-    let currentAngle = -Math.PI / 2;
     const cx = 140;
     const cy = 140;
     const rOuter = 115;
     const rInner = 54;
 
-    return items.map((item, idx) => {
-      const fraction = Math.max(1, item.totalDecayedWeight) / totalW;
-      const sweep = Math.min(Math.PI * 1.999, fraction * Math.PI * 2);
-      const startAngle = currentAngle;
-      const endAngle = currentAngle + sweep;
-      currentAngle = endAngle;
+    return items.reduce<{
+      nextAngle: number;
+      arcs: Array<{
+        node: SunburstDirectoryNode;
+        pathData: string;
+        fill: string;
+        percent: number;
+      }>;
+    }>(
+      (acc, item, idx) => {
+        const fraction = Math.max(1, item.totalDecayedWeight) / totalW;
+        const sweep = Math.min(Math.PI * 1.999, fraction * Math.PI * 2);
+        const startAngle = acc.nextAngle;
+        const endAngle = startAngle + sweep;
 
-      const x1 = cx + rOuter * Math.cos(startAngle);
-      const y1 = cy + rOuter * Math.sin(startAngle);
-      const x2 = cx + rOuter * Math.cos(endAngle);
-      const y2 = cy + rOuter * Math.sin(endAngle);
-      const x3 = cx + rInner * Math.cos(endAngle);
-      const y3 = cy + rInner * Math.sin(endAngle);
-      const x4 = cx + rInner * Math.cos(startAngle);
-      const y4 = cy + rInner * Math.sin(startAngle);
-      const largeArc = sweep > Math.PI ? 1 : 0;
+        const x1 = cx + rOuter * Math.cos(startAngle);
+        const y1 = cy + rOuter * Math.sin(startAngle);
+        const x2 = cx + rOuter * Math.cos(endAngle);
+        const y2 = cy + rOuter * Math.sin(endAngle);
+        const x3 = cx + rInner * Math.cos(endAngle);
+        const y3 = cy + rInner * Math.sin(endAngle);
+        const x4 = cx + rInner * Math.cos(startAngle);
+        const y4 = cy + rInner * Math.sin(startAngle);
+        const largeArc = sweep > Math.PI ? 1 : 0;
 
-      const d = [
-        `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
-        `A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
-        `L ${x3.toFixed(2)} ${y3.toFixed(2)}`,
-        `A ${rInner} ${rInner} 0 ${largeArc} 0 ${x4.toFixed(2)} ${y4.toFixed(2)}`,
-        "Z",
-      ].join(" ");
+        const d = [
+          `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+          `A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+          `L ${x3.toFixed(2)} ${y3.toFixed(2)}`,
+          `A ${rInner} ${rInner} 0 ${largeArc} 0 ${x4.toFixed(2)} ${y4.toFixed(2)}`,
+          "Z",
+        ].join(" ");
 
-      return {
-        node: item,
-        pathData: d,
-        fill: item.isCriticalBusFactorRisk
-          ? "#ef4444"
-          : SLICE_COLORS[idx % SLICE_COLORS.length],
-        percent: Math.round(fraction * 100),
-      };
-    });
+        return {
+          nextAngle: endAngle,
+          arcs: [
+            ...acc.arcs,
+            {
+              node: item,
+              pathData: d,
+              fill: item.isCriticalBusFactorRisk
+                ? "#ef4444"
+                : SLICE_COLORS[idx % SLICE_COLORS.length],
+              percent: Math.round(fraction * 100),
+            },
+          ],
+        };
+      },
+      { nextAngle: -Math.PI / 2, arcs: [] }
+    ).arcs;
   }, [activeNode]);
 
   const handleDrillDown = (child: SunburstDirectoryNode) => {
