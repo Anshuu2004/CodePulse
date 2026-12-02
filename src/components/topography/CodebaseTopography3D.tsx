@@ -53,7 +53,7 @@ interface BuildingMeshProps {
     node: ModuleNode;
     maxComplexity: number;
     blastIntensity: number;
-    epicenterPos: THREE.Vector3;
+    epicenterPos: readonly [number, number, number];
     waveStartRef: React.MutableRefObject<number>;
     isHovered: boolean;
     onHover: (node: ModuleNode | null) => void;
@@ -102,7 +102,11 @@ function BuildingMesh({
         mat.uniforms.uHasTestFailure.value = node.hasTestFailure ? 1.0 : 0.0;
         mat.uniforms.uBlastIntensity.value = blastIntensity;
         mat.uniforms.uBlastWaveRadius.value = waveElapsed * 18.0;
-        mat.uniforms.uEpicenterPos.value.copy(epicenterPos);
+        mat.uniforms.uEpicenterPos.value.set(
+            epicenterPos[0],
+            epicenterPos[1],
+            epicenterPos[2]
+        );
         mat.uniforms.uIsHovered.value = isHovered ? 1.0 : 0.0;
     });
 
@@ -192,7 +196,10 @@ export default function CodebaseTopography3D() {
     const [hoveredNode, setHoveredNode] = useState<ModuleNode | null>(null);
     const [blastOrigin, setBlastOrigin] = useState<ModuleNode | null>(null);
     const [blastImpacts, setBlastImpacts] = useState<Map<string, BlastImpact>>(new Map());
-    const epicenterPosRef = useRef(new THREE.Vector3());
+    const epicenterPos = useMemo<readonly [number, number, number]>(
+        () => (blastOrigin ? [blastOrigin.position.x, 0, blastOrigin.position.z] : [0, 0, 0]),
+        [blastOrigin]
+    );
     const waveStartRef = useRef(0);
 
     const { data: graph, isLoading, error } = useQuery<TopographyGraph>({
@@ -216,7 +223,6 @@ export default function CodebaseTopography3D() {
             const impacts = computeBlastRadius(node.id, graph.edges);
             setBlastOrigin(node);
             setBlastImpacts(impacts);
-            epicenterPosRef.current.set(node.position.x, 0, node.position.z);
             waveStartRef.current = performance.now() * 0.001;
         },
         [graph, blastOrigin]
@@ -277,7 +283,7 @@ export default function CodebaseTopography3D() {
             node = { node }
             maxComplexity = { maxComplexity }
             blastIntensity = { blastImpacts.get(node.id)?.intensity ?? 0 }
-            epicenterPos = { epicenterPosRef.current }
+            epicenterPos = { epicenterPos }
             waveStartRef = { waveStartRef }
             isHovered = { hoveredNode?.id === node.id}
     onHover = { setHoveredNode }
