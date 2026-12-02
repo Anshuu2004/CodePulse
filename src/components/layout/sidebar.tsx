@@ -111,11 +111,12 @@ function SidebarLogo({ collapsed }: { collapsed: boolean }) {
 
 interface NavItemProps {
   title: string;
-  href: string;
+  href?: string;
   icon: string;
   isActive: boolean;
   collapsed: boolean;
   onClick?: () => void;
+  ariaLabel?: string;
 }
 
 function NavItemLink({
@@ -125,21 +126,19 @@ function NavItemLink({
   isActive,
   collapsed,
   onClick,
+  ariaLabel,
 }: NavItemProps) {
   const IconComponent = ICON_MAP[icon] ?? LayoutDashboard;
+  const itemId = `nav-item-${title.toLowerCase().replace(/\s+/g, "-")}`;
+  const itemClassName = cn(
+    "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-200",
+    isActive
+      ? "text-white"
+      : "text-muted-foreground hover:text-foreground"
+  );
 
-  const content = (
-    <Link
-      href={href}
-      id={`nav-item-${title.toLowerCase().replace(/\s+/g, "-")}`}
-      onClick={onClick}
-      className={cn(
-        "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-200",
-        isActive
-          ? "text-white"
-          : "text-muted-foreground hover:text-foreground"
-      )}
-    >
+  const inner = (
+    <>
       {/* Active indicator bar */}
       {isActive && (
         <motion.div
@@ -199,7 +198,29 @@ function NavItemLink({
           </motion.span>
         )}
       </AnimatePresence>
+    </>
+  );
+
+  const content = href ? (
+    <Link
+      href={href}
+      id={itemId}
+      onClick={onClick}
+      aria-label={ariaLabel}
+      className={itemClassName}
+    >
+      {inner}
     </Link>
+  ) : (
+    <button
+      type="button"
+      id={itemId}
+      onClick={onClick}
+      aria-label={ariaLabel}
+      className={cn("w-full text-left cursor-pointer", itemClassName)}
+    >
+      {inner}
+    </button>
   );
 
   if (collapsed) {
@@ -295,23 +316,14 @@ function UserSection({ collapsed }: { collapsed: boolean }) {
           isActive={false}
           collapsed={collapsed}
         />
-        <button
-          type="button"
-          onClick={(e) => {
-            e.preventDefault();
-            logout();
-          }}
-          className="w-full text-left"
-          aria-label="Log out of application"
-        >
-          <NavItemLink
-            title="Log Out"
-            href="#"
-            icon="LogOut"
-            isActive={false}
-            collapsed={collapsed}
-          />
-        </button>
+        <NavItemLink
+          title="Log Out"
+          icon="LogOut"
+          isActive={false}
+          collapsed={collapsed}
+          onClick={() => logout()}
+          ariaLabel="Log out of application"
+        />
       </div>
 
       <div className="px-2 pb-1">
