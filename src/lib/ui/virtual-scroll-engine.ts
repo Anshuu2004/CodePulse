@@ -39,6 +39,28 @@ export interface ScrollPhysicsState {
   maxScrollY: number;
 }
 
+/**
+ * Pure prefix/substring filter across competitor entries for render-safe memoization.
+ */
+export function filterCompetitorsByPrefix(
+  items: CompetitorEntry[],
+  query: string,
+  limit = 500
+): CompetitorEntry[] {
+  if (!query || query.trim() === '') return items;
+  const lower = query.toLowerCase().trim();
+  const results: CompetitorEntry[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].username.toLowerCase().includes(lower)) {
+      results.push(items[i]);
+      if (results.length >= limit) break;
+    }
+  }
+
+  return results;
+}
+
 export class VirtualScrollEngine {
   private readonly rowHeight: number;
   private readonly bufferRows: number;
@@ -166,17 +188,6 @@ export class VirtualScrollEngine {
    * Fast prefix search filter across 100,000 items
    */
   filterByPrefix(items: CompetitorEntry[], query: string, limit = 500): CompetitorEntry[] {
-    if (!query || query.trim() === '') return items;
-    const lower = query.toLowerCase().trim();
-    const results: CompetitorEntry[] = [];
-
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].username.toLowerCase().includes(lower)) {
-        results.push(items[i]);
-        if (results.length >= limit) break;
-      }
-    }
-
-    return results;
+    return filterCompetitorsByPrefix(items, query, limit);
   }
 }

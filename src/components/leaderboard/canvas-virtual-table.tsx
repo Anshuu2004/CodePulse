@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from "react";
 import {
   VirtualScrollEngine,
+  filterCompetitorsByPrefix,
   CompetitorEntry,
   CompetitorTier,
 } from "@/lib/ui/virtual-scroll-engine";
@@ -73,10 +74,10 @@ export function CanvasVirtualTable({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const scrollEngineRef = useRef<VirtualScrollEngine>(new VirtualScrollEngine(48, 5));
 
-  // Filtered dataset
+  // Filtered dataset (pure calculation without reading mutable scroll ref during render)
   const filteredCompetitors = useMemo(() => {
     if (!searchQuery.trim()) return allCompetitors;
-    return scrollEngineRef.current.filterByPrefix(allCompetitors, searchQuery);
+    return filterCompetitorsByPrefix(allCompetitors, searchQuery);
   }, [allCompetitors, searchQuery]);
 
   // Touch & drag tracking
