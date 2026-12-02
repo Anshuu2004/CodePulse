@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, Suspense, type ComponentType } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
@@ -57,6 +57,185 @@ const STORAGE_KEY = "codepulse_recent_comparisons";
 const SkeletonShimmer = ({ className }: { className?: string }) => (
   <Skeleton className={className} />
 );
+
+type IconComponent = ComponentType<{ className?: string }>;
+
+const PERSONA_ICON_MAP: Record<string, IconComponent> = {
+  Tent,
+  CalendarDays,
+  Star,
+  Moon,
+  Sun,
+  Sunset,
+  Coffee,
+};
+
+interface StatBarProps {
+  val1: number;
+  val2: number;
+  icon: IconComponent;
+  label: string;
+}
+
+function StatBar({ val1, val2, icon: Icon, label }: StatBarProps) {
+  const total = val1 + val2;
+  const pct1 = total > 0 ? (val1 / total) * 100 : 50;
+  const pct2 = total > 0 ? (val2 / total) * 100 : 50;
+
+  const w1 = val1 > val2;
+  const w2 = val2 > val1;
+
+  return (
+    <div className="p-5 rounded-xl bg-white dark:bg-[#0a0a0a] border border-black/10 dark:border-[rgba(255,255,255,0.08)] hover:border-black/20 dark:hover:border-[rgba(255,255,255,0.14)] transition-all duration-200">
+      <div className="flex items-center gap-2 mb-4">
+        <Icon className="w-3.5 h-3.5 text-[#A1A1AA]" />
+        <span className="text-xs text-[#A1A1AA] uppercase tracking-widest font-medium">{label}</span>
+      </div>
+      <div className="flex justify-between items-end mb-3">
+        <div className="text-left">
+          <span className={cn("text-2xl font-bold tracking-tight", w1 ? "text-emerald-600 dark:text-emerald-400" : "text-gray-900 dark:text-white")}>
+            {val1.toLocaleString()}
+          </span>
+          {w1 && <span className="ml-2 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded uppercase tracking-wide">★</span>}
+        </div>
+        <div className="text-right">
+          <span className={cn("text-2xl font-bold tracking-tight", w2 ? "text-emerald-600 dark:text-emerald-400" : "text-gray-900 dark:text-white")}>
+            {val2.toLocaleString()}
+          </span>
+          {w2 && <span className="ml-2 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded uppercase tracking-wide">★</span>}
+        </div>
+      </div>
+      <div className="w-full h-2 bg-gray-100 dark:bg-[#111] rounded-full overflow-hidden flex border border-black/5 dark:border-[rgba(255,255,255,0.04)]">
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${pct1}%` }}
+          transition={{ duration: 1, ease: "easeOut" }}
+          className={cn("h-full rounded-l-full", w1 ? "bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.4)]" : "bg-zinc-400 dark:bg-zinc-600")}
+        />
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${pct2}%` }}
+          transition={{ duration: 1, ease: "easeOut" }}
+          className={cn("h-full rounded-r-full", w2 ? "bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.4)]" : "bg-zinc-400 dark:bg-zinc-600")}
+        />
+      </div>
+    </div>
+  );
+}
+
+function ProfileCard({ dev, isWinner }: { dev: DevData; isWinner: boolean }) {
+  const PersonaIcon = dev.persona.icon || PERSONA_ICON_MAP[dev.persona.iconName as string] || Star;
+  return (
+    <div className="p-6 rounded-xl bg-white dark:bg-[#0a0a0a] border border-black/10 dark:border-[rgba(255,255,255,0.08)]">
+      <div className="flex flex-col items-center text-center">
+        <div className="relative mb-4">
+          <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-black/10 dark:border-[rgba(255,255,255,0.12)]">
+            <img alt={dev.name} className="w-full h-full object-cover" src={dev.avatar} />
+          </div>
+          {isWinner && (
+            <motion.div
+              initial={{ scale: 0, rotate: -45 }}
+              animate={{ scale: 1, rotate: 0 }}
+              transition={{ type: "spring", bounce: 0.5 }}
+              className="absolute -top-2 -right-2 bg-amber-400 rounded-full p-1 shadow-[0_0_15px_rgba(251,191,36,0.6)] border-2 border-white dark:border-[#0a0a0a]"
+            >
+              <Crown className="w-4 h-4 text-white" />
+            </motion.div>
+          )}
+        </div>
+        <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-1">{dev.name}</h3>
+
+        {dev.globalRank && (
+          <div className={cn("text-[10px] font-bold uppercase tracking-widest mb-3 px-2 py-0.5 rounded-full border bg-black/40 border-white/10 shadow-[0_0_10px_rgba(255,255,255,0.1)]", dev.globalRank.color)}>
+            {dev.globalRank.title}
+          </div>
+        )}
+
+        <div className={cn(
+          "relative flex items-center gap-1.5 px-3 py-1 mb-4 rounded-full border bg-white/5 dark:bg-black/20 backdrop-blur-sm",
+          dev.persona.type === "emerald" ? "border-emerald-500/30 shadow-[0_0_15px_rgba(16,185,129,0.4)]" :
+          dev.persona.type === "amber" ? "border-amber-500/30 shadow-[0_0_15px_rgba(245,158,11,0.4)]" :
+          "border-zinc-500/30 shadow-[0_0_15px_rgba(161,161,170,0.4)]"
+        )}>
+          <div className={cn(
+            "absolute inset-0 rounded-full opacity-20 blur-sm",
+            dev.persona.type === "emerald" ? "bg-gradient-to-r from-emerald-400 to-teal-500" :
+            dev.persona.type === "amber" ? "bg-gradient-to-r from-amber-400 to-orange-500" :
+            "bg-gradient-to-r from-zinc-400 to-gray-600"
+          )} />
+          <PersonaIcon className={cn(
+            "w-3 h-3 z-10",
+            dev.persona.type === "emerald" ? "text-emerald-400" :
+            dev.persona.type === "amber" ? "text-amber-400" :
+            "text-zinc-400"
+          )} />
+          <span className={cn(
+            "text-[10px] font-bold uppercase tracking-wider bg-clip-text text-transparent z-10",
+            dev.persona.type === "emerald" ? "bg-gradient-to-r from-emerald-400 to-teal-500" :
+            dev.persona.type === "amber" ? "bg-gradient-to-r from-amber-400 to-orange-500" :
+            "bg-gradient-to-r from-zinc-400 to-gray-600"
+          )}>
+            {dev.persona.title}
+          </span>
+        </div>
+
+        <p className="text-sm text-[#A1A1AA] mb-3">@{dev.username}</p>
+        <p className="text-xs text-[#A1A1AA] leading-relaxed mb-4 max-w-[200px] line-clamp-2">
+          {dev.bio}
+        </p>
+
+        <div className="flex gap-4 mb-4 text-[#A1A1AA] text-xs">
+          <div className="flex items-center gap-1">
+            <MapPin className="w-2.5 h-2.5" />
+            <span>{dev.location}</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <Calendar className="w-2.5 h-2.5" />
+            <span>{dev.joinedAt}</span>
+          </div>
+        </div>
+
+        <div className="w-full border border-black/10 dark:border-[rgba(255,255,255,0.06)] rounded-lg p-3 mb-4 bg-gray-100 dark:bg-[#111]">
+          <div className="flex justify-between items-center mb-2">
+            <span className="text-[9px] font-medium text-[#A1A1AA] uppercase tracking-widest">Dev Score</span>
+            <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.score}</span>
+          </div>
+          <div className="w-full h-1 bg-gray-300 dark:bg-[rgba(255,255,255,0.07)] rounded-full overflow-hidden">
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${dev.score}%` }}
+              transition={{ duration: 1.5, delay: 0.2 }}
+              className="h-full bg-black dark:bg-white rounded-full"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 w-full">
+          <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
+            <GitBranch className="w-3 h-3 text-[#A1A1AA] mb-1" />
+            <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.repos}</span>
+            <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Repos</span>
+          </div>
+          <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
+            <Star className="w-3 h-3 text-[#A1A1AA] mb-1" />
+            <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.totalStars}</span>
+            <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Stars</span>
+          </div>
+          <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
+            <Users className="w-3 h-3 text-[#A1A1AA] mb-1" />
+            <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.followers}</span>
+            <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Followers</span>
+          </div>
+          <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
+            <Flame className="w-3 h-3 text-[#A1A1AA] mb-1" />
+            <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.streak}</span>
+            <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Streak</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function CompareDashboard() {
   const { data: currentUser, isLoading: loadingUser } = useCurrentUser();
@@ -243,168 +422,6 @@ function CompareDashboard() {
   const reviews1 = dev1?.stats.totalReviews ?? 0;
   const reviews2 = dev2?.stats.totalReviews ?? 0;
   const reviewLeader = reviews1 > reviews2 ? dev1 : reviews2 > reviews1 ? dev2 : null;
-
-  const StatBar = ({ val1, val2, icon: Icon, label }: any) => {
-    const total = val1 + val2;
-    const pct1 = total > 0 ? (val1 / total) * 100 : 50;
-    const pct2 = total > 0 ? (val2 / total) * 100 : 50;
-    
-    const w1 = val1 > val2;
-    const w2 = val2 > val1;
-
-    return (
-      <div className="p-5 rounded-xl bg-white dark:bg-[#0a0a0a] border border-black/10 dark:border-[rgba(255,255,255,0.08)] hover:border-black/20 dark:hover:border-[rgba(255,255,255,0.14)] transition-all duration-200">
-        <div className="flex items-center gap-2 mb-4">
-          <Icon className="w-3.5 h-3.5 text-[#A1A1AA]" />
-          <span className="text-xs text-[#A1A1AA] uppercase tracking-widest font-medium">{label}</span>
-        </div>
-        <div className="flex justify-between items-end mb-3">
-          <div className="text-left">
-            <span className={cn("text-2xl font-bold tracking-tight", w1 ? "text-emerald-600 dark:text-emerald-400" : "text-gray-900 dark:text-white")}>
-              {val1.toLocaleString()}
-            </span>
-            {w1 && <span className="ml-2 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded uppercase tracking-wide">★</span>}
-          </div>
-          <div className="text-right">
-            <span className={cn("text-2xl font-bold tracking-tight", w2 ? "text-emerald-600 dark:text-emerald-400" : "text-gray-900 dark:text-white")}>
-              {val2.toLocaleString()}
-            </span>
-            {w2 && <span className="ml-2 text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded uppercase tracking-wide">★</span>}
-          </div>
-        </div>
-        <div className="w-full h-2 bg-gray-100 dark:bg-[#111] rounded-full overflow-hidden flex border border-black/5 dark:border-[rgba(255,255,255,0.04)]">
-          <motion.div 
-            initial={{ width: 0 }} 
-            animate={{ width: `${pct1}%` }} 
-            transition={{ duration: 1, ease: "easeOut" }}
-            className={cn("h-full rounded-l-full", w1 ? "bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.4)]" : "bg-zinc-400 dark:bg-zinc-600")} 
-          />
-          <motion.div 
-            initial={{ width: 0 }} 
-            animate={{ width: `${pct2}%` }} 
-            transition={{ duration: 1, ease: "easeOut" }}
-            className={cn("h-full rounded-r-full", w2 ? "bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.4)]" : "bg-zinc-400 dark:bg-zinc-600")} 
-          />
-        </div>
-      </div>
-    );
-  };
-
-  const ProfileCard = ({ dev, isWinner }: { dev: DevData, isWinner: boolean }) => {
-    const iconMap: Record<string, any> = {
-      Tent, CalendarDays, Star, Moon, Sun, Sunset, Coffee
-    };
-    const PersonaIcon = dev.persona.icon || iconMap[dev.persona.iconName as string] || Star;
-    return (
-      <div className="p-6 rounded-xl bg-white dark:bg-[#0a0a0a] border border-black/10 dark:border-[rgba(255,255,255,0.08)]">
-        <div className="flex flex-col items-center text-center">
-          <div className="relative mb-4">
-            <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-black/10 dark:border-[rgba(255,255,255,0.12)]">
-              <img alt={dev.name} className="w-full h-full object-cover" src={dev.avatar} />
-            </div>
-            {isWinner && (
-              <motion.div 
-                initial={{ scale: 0, rotate: -45 }}
-                animate={{ scale: 1, rotate: 0 }}
-                transition={{ type: "spring", bounce: 0.5 }}
-                className="absolute -top-2 -right-2 bg-amber-400 rounded-full p-1 shadow-[0_0_15px_rgba(251,191,36,0.6)] border-2 border-white dark:border-[#0a0a0a]"
-              >
-                <Crown className="w-4 h-4 text-white" />
-              </motion.div>
-            )}
-          </div>
-          <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-1">{dev.name}</h3>
-          
-          {dev.globalRank && (
-            <div className={cn("text-[10px] font-bold uppercase tracking-widest mb-3 px-2 py-0.5 rounded-full border bg-black/40 border-white/10 shadow-[0_0_10px_rgba(255,255,255,0.1)]", dev.globalRank.color)}>
-              {dev.globalRank.title}
-            </div>
-          )}
-          
-          <div className={cn(
-            "relative flex items-center gap-1.5 px-3 py-1 mb-4 rounded-full border bg-white/5 dark:bg-black/20 backdrop-blur-sm",
-            dev.persona.type === 'emerald' ? "border-emerald-500/30 shadow-[0_0_15px_rgba(16,185,129,0.4)]" :
-            dev.persona.type === 'amber' ? "border-amber-500/30 shadow-[0_0_15px_rgba(245,158,11,0.4)]" :
-            "border-zinc-500/30 shadow-[0_0_15px_rgba(161,161,170,0.4)]"
-          )}>
-            <div className={cn(
-              "absolute inset-0 rounded-full opacity-20 blur-sm",
-              dev.persona.type === 'emerald' ? "bg-gradient-to-r from-emerald-400 to-teal-500" :
-              dev.persona.type === 'amber' ? "bg-gradient-to-r from-amber-400 to-orange-500" :
-              "bg-gradient-to-r from-zinc-400 to-gray-600"
-            )} />
-            <PersonaIcon className={cn("w-3 h-3 z-10", 
-              dev.persona.type === 'emerald' ? "text-emerald-400" :
-              dev.persona.type === 'amber' ? "text-amber-400" :
-              "text-zinc-400"
-            )} />
-            <span className={cn(
-              "text-[10px] font-bold uppercase tracking-wider bg-clip-text text-transparent z-10",
-              dev.persona.type === 'emerald' ? "bg-gradient-to-r from-emerald-400 to-teal-500" :
-              dev.persona.type === 'amber' ? "bg-gradient-to-r from-amber-400 to-orange-500" :
-              "bg-gradient-to-r from-zinc-400 to-gray-600"
-            )}>
-              {dev.persona.title}
-            </span>
-          </div>
-
-          <p className="text-sm text-[#A1A1AA] mb-3">@{dev.username}</p>
-          <p className="text-xs text-[#A1A1AA] leading-relaxed mb-4 max-w-[200px] line-clamp-2">
-            {dev.bio}
-          </p>
-
-          <div className="flex gap-4 mb-4 text-[#A1A1AA] text-xs">
-            <div className="flex items-center gap-1">
-              <MapPin className="w-2.5 h-2.5" />
-              <span>{dev.location}</span>
-            </div>
-            <div className="flex items-center gap-1">
-              <Calendar className="w-2.5 h-2.5" />
-              <span>{dev.joinedAt}</span>
-            </div>
-          </div>
-
-          <div className="w-full border border-black/10 dark:border-[rgba(255,255,255,0.06)] rounded-lg p-3 mb-4 bg-gray-100 dark:bg-[#111]">
-            <div className="flex justify-between items-center mb-2">
-              <span className="text-[9px] font-medium text-[#A1A1AA] uppercase tracking-widest">Dev Score</span>
-              <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.score}</span>
-            </div>
-            <div className="w-full h-1 bg-gray-300 dark:bg-[rgba(255,255,255,0.07)] rounded-full overflow-hidden">
-              <motion.div 
-                initial={{ width: 0 }}
-                animate={{ width: `${dev.score}%` }}
-                transition={{ duration: 1.5, delay: 0.2 }}
-                className="h-full bg-black dark:bg-white rounded-full" 
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 w-full">
-            <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
-              <GitBranch className="w-3 h-3 text-[#A1A1AA] mb-1" />
-              <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.repos}</span>
-              <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Repos</span>
-            </div>
-            <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
-              <Star className="w-3 h-3 text-[#A1A1AA] mb-1" />
-              <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.totalStars}</span>
-              <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Stars</span>
-            </div>
-            <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
-              <Users className="w-3 h-3 text-[#A1A1AA] mb-1" />
-              <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.followers}</span>
-              <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Followers</span>
-            </div>
-            <div className="flex flex-col items-center py-2 px-1 rounded-lg bg-gray-100 dark:bg-[#111] border border-black/10 dark:border-[rgba(255,255,255,0.06)]">
-              <Flame className="w-3 h-3 text-[#A1A1AA] mb-1" />
-              <span className="text-sm font-semibold text-gray-900 dark:text-white">{dev.stats.streak}</span>
-              <span className="text-[8px] text-[#A1A1AA] uppercase tracking-widest">Streak</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  };
 
   return (
     <div className="pb-16 min-h-screen">
