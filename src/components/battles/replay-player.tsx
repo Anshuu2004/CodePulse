@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Play,
   Pause,
@@ -263,8 +263,21 @@ export const ReplayPlayer: React.FC<ReplayPlayerProps> = ({
   }, [activeSession, currentTimeMs]);
 
   // Playback loop via requestAnimationFrame
-  const tickPlayback = useCallback(
-    (now: number) => {
+  useEffect(() => {
+    if (!isPlaying) {
+      if (animationFrameRef.current) {
+        cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+      lastTickRef.current = 0;
+      return;
+    }
+
+    let cancelled = false;
+    lastTickRef.current = performance.now();
+
+    function tickPlayback(now: number) {
+      if (cancelled) return;
       if (lastTickRef.current > 0) {
         const delta = (now - lastTickRef.current) * playbackSpeed;
         setCurrentTimeMs((prev) => {
@@ -277,29 +290,22 @@ export const ReplayPlayer: React.FC<ReplayPlayerProps> = ({
         });
       }
       lastTickRef.current = now;
-      animationFrameRef.current = requestAnimationFrame(tickPlayback);
-    },
-    [durationMs, playbackSpeed],
-  );
+      if (!cancelled) {
+        animationFrameRef.current = requestAnimationFrame(tickPlayback);
+      }
+    }
 
-  useEffect(() => {
-    if (isPlaying) {
-      lastTickRef.current = performance.now();
-      animationFrameRef.current = requestAnimationFrame(tickPlayback);
-    } else {
+    animationFrameRef.current = requestAnimationFrame(tickPlayback);
+
+    return () => {
+      cancelled = true;
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
         animationFrameRef.current = null;
       }
       lastTickRef.current = 0;
-    }
-
-    return () => {
-      if (animationFrameRef.current) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
     };
-  }, [isPlaying, tickPlayback]);
+  }, [isPlaying, durationMs, playbackSpeed]);
 
   const handleSeek = (targetMs: number) => {
     const clamped = Math.max(0, Math.min(durationMs, targetMs));

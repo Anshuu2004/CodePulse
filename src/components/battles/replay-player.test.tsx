@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ReplayPlayer, BattleReplaySession } from './replay-player';
 
@@ -191,6 +191,38 @@ describe('ReplayPlayer Component', () => {
 
     // Clicking marker triggers seek
     fireEvent.click(testPassMarker);
+  });
+
+  it('advances playback via requestAnimationFrame and cancels cleanly when paused or ended', () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(1000);
+
+    try {
+      render(<ReplayPlayer session={mockSession} />);
+
+      const playPauseBtn = screen.getByTestId('replay-play-pause-button');
+      fireEvent.click(playPauseBtn);
+      expect(playPauseBtn.textContent).toContain('Pause');
+      expect(rafSpy).toHaveBeenCalled();
+
+      // Advance beyond total duration (60000ms) -> auto pauses at end
+      act(() => {
+        rafCallbacks[rafCallbacks.length - 1](1000 + 70000);
+      });
+      expect(playPauseBtn.textContent).toContain('Play');
+      expect(cancelSpy).toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      nowSpy.mockRestore();
+    }
   });
 });
 
