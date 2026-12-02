@@ -1,16 +1,36 @@
 "use client";
 
 import { useState } from "react";
-import { Shield, Trophy, Users, Flame, Star, Sparkles, Swords, Search, Plus } from "lucide-react";
+import { Shield, Trophy, Sparkles, Swords, Search } from "lucide-react";
 import { GuildBattleCard } from "@/components/guilds/guild-battle-card";
 import { TerritoryMap } from "@/components/guilds/territory-map";
 import { GuildCreateModal, GuildCreationData } from "@/components/guilds/guild-create-modal";
 import { Input } from "@/components/ui/input";
 import { BackToTop } from "@/components/ui/back-to-top";
 
+interface ClanRow {
+  rank: number;
+  name: string;
+  tag: string;
+  totalXp: number;
+  level: number;
+  members: number;
+  winRate: string;
+  score: string;
+}
+
+const INITIAL_CLANS: ClanRow[] = [
+  { rank: 1, name: "OpenSource Avengers", tag: "AVENGER", totalXp: 18450, level: 8, members: 24, winRate: "86%", score: "Top 1%" },
+  { rank: 2, name: "Rustaceans Elite", tag: "RUST", totalXp: 16200, level: 7, members: 22, winRate: "81%", score: "Top 2%" },
+  { rank: 3, name: "NextJS Ninjas", tag: "NEXT", totalXp: 14100, level: 6, members: 25, winRate: "78%", score: "Top 5%" },
+  { rank: 4, name: "Kernel Hackers", tag: "KERN", totalXp: 12900, level: 5, members: 19, winRate: "72%", score: "Top 8%" },
+  { rank: 5, name: "Cyberpunk Devs", tag: "CYBER", totalXp: 10800, level: 4, members: 18, winRate: "65%", score: "Top 12%" },
+];
+
 export default function GuildLeaderboardPage() {
   const [search, setSearch] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [clans, setClans] = useState<ClanRow[]>(INITIAL_CLANS);
 
   const sampleMatch = {
     id: "match-1",
@@ -20,15 +40,38 @@ export default function GuildLeaderboardPage() {
     guild2: { name: "Rustaceans Elite", tag: "RUST", score: 7910, members: 22 },
   };
 
-  const clans = [
-    { rank: 1, name: "OpenSource Avengers", tag: "AVENGER", totalXp: 18450, level: 8, members: 24, winRate: "86%", score: "Top 1%" },
-    { rank: 2, name: "Rustaceans Elite", tag: "RUST", totalXp: 16200, level: 7, members: 22, winRate: "81%", score: "Top 2%" },
-    { rank: 3, name: "NextJS Ninjas", tag: "NEXT", totalXp: 14100, level: 6, members: 25, winRate: "78%", score: "Top 5%" },
-    { rank: 4, name: "Kernel Hackers", tag: "KERN", totalXp: 12900, level: 5, members: 19, winRate: "72%", score: "Top 8%" },
-    { rank: 5, name: "Cyberpunk Devs", tag: "CYBER", totalXp: 10800, level: 4, members: 18, winRate: "65%", score: "Top 12%" },
-  ];
+  const handleGuildCreated = (data: GuildCreationData) => {
+    const normalizedTag = data.tag.trim().toUpperCase();
+    setClans((prev) => {
+      if (prev.some((c) => c.tag.toUpperCase() === normalizedTag)) {
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          rank: prev.length + 1,
+          name: data.name.trim(),
+          tag: normalizedTag,
+          totalXp: 0,
+          level: 1,
+          members: 1,
+          winRate: "0%",
+          score: "New",
+        },
+      ];
+    });
+    setSearch("");
+    setIsCreateOpen(false);
+  };
 
-  const filteredClans = clans.filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.tag.toLowerCase().includes(search.toLowerCase()));
+  const normalizedQuery = search.trim().toLowerCase();
+  const filteredClans = normalizedQuery
+    ? clans.filter(
+        (c) =>
+          c.name.toLowerCase().includes(normalizedQuery) ||
+          c.tag.toLowerCase().includes(normalizedQuery)
+      )
+    : clans;
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto pb-12">
@@ -101,35 +144,55 @@ export default function GuildLeaderboardPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5 font-medium">
-              {filteredClans.map((clan) => (
-                <tr key={clan.tag} className="hover:bg-white/[0.02] transition-colors">
-                  <td className="py-3.5 px-3">
-                    <span className="font-mono font-bold text-white">#{clan.rank}</span>
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-black bg-white/10 text-cyan-400 border border-white/10">
-                        {clan.tag}
-                      </span>
-                      <span className="font-bold text-white">{clan.name}</span>
+              {filteredClans.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-10 px-4 text-center">
+                    <div className="flex flex-col items-center gap-2 text-slate-400">
+                      <Search className="w-6 h-6 text-slate-500" />
+                      <p className="text-sm font-medium text-white">
+                        No guilds found matching &ldquo;{search.trim()}&rdquo;
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSearch("")}
+                        className="mt-1 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-cyan-400 font-semibold transition-colors cursor-pointer"
+                      >
+                        Clear search
+                      </button>
                     </div>
                   </td>
-                  <td className="py-3.5 px-3">
-                    <span className="px-2 py-0.5 rounded-full text-xs bg-purple-500/10 text-purple-400 border border-purple-500/20 font-bold">
-                      Lvl {clan.level}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3 font-mono font-bold text-cyan-300">
-                    {clan.totalXp.toLocaleString()} XP
-                  </td>
-                  <td className="py-3.5 px-3 text-slate-400">
-                    {clan.members} / 25
-                  </td>
-                  <td className="py-3.5 px-3 text-right font-bold text-emerald-400">
-                    {clan.winRate}
-                  </td>
                 </tr>
-              ))}
+              ) : (
+                filteredClans.map((clan) => (
+                  <tr key={clan.tag} className="hover:bg-white/[0.02] transition-colors">
+                    <td className="py-3.5 px-3">
+                      <span className="font-mono font-bold text-white">#{clan.rank}</span>
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-black bg-white/10 text-cyan-400 border border-white/10">
+                          {clan.tag}
+                        </span>
+                        <span className="font-bold text-white">{clan.name}</span>
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <span className="px-2 py-0.5 rounded-full text-xs bg-purple-500/10 text-purple-400 border border-purple-500/20 font-bold">
+                        Lvl {clan.level}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-3 font-mono font-bold text-cyan-300">
+                      {clan.totalXp.toLocaleString()} XP
+                    </td>
+                    <td className="py-3.5 px-3 text-slate-400">
+                      {clan.members} / 25
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-bold text-emerald-400">
+                      {clan.winRate}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
@@ -142,6 +205,7 @@ export default function GuildLeaderboardPage() {
       <GuildCreateModal
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
+        onGuildCreated={handleGuildCreated}
       />
     </div>
   );
