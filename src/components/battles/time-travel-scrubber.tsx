@@ -1,12 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   History,
   Play,
   Pause,
   RotateCcw,
-  FastForward,
   SkipBack,
   SkipForward,
   Download,
@@ -30,19 +29,28 @@ export const TimeTravelScrubber: React.FC<TimeTravelScrubberProps> = ({
   onExportSession,
   className = '',
 }) => {
-  const [currentMs, setCurrentMs] = useState<number>(currentTimestampMs);
+  const [seekOverride, setSeekOverride] = useState<{
+    basePropMs: number;
+    valueMs: number;
+  } | null>(null);
+  const currentMs =
+    seekOverride && seekOverride.basePropMs === currentTimestampMs
+      ? seekOverride.valueMs
+      : currentTimestampMs;
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
   const playTimerRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
   const lastTickTimeRef = useRef<number>(0);
+  const currentTimeRef = useRef<number>(currentMs);
 
   useEffect(() => {
-    setCurrentMs(currentTimestampMs);
-  }, [currentTimestampMs]);
+    currentTimeRef.current = currentMs;
+  }, [currentMs]);
 
   const handleSeek = (ms: number) => {
     const clamped = Math.max(0, Math.min(durationMs, ms));
-    setCurrentMs(clamped);
+    currentTimeRef.current = clamped;
+    setSeekOverride({ basePropMs: currentTimestampMs, valueMs: clamped });
     onSeek?.(clamped);
   };
 
@@ -50,46 +58,51 @@ export const TimeTravelScrubber: React.FC<TimeTravelScrubberProps> = ({
     handleSeek(currentMs + deltaMs);
   };
 
-  // Playback loop
-  const runPlayback = useCallback(
-    (now: number) => {
-      if (lastTickTimeRef.current > 0) {
-        const delta = (now - lastTickTimeRef.current) * playbackSpeed;
-        setCurrentMs((prev) => {
-          const next = prev + delta;
-          if (next >= durationMs) {
-            setIsPlaying(false);
-            onSeek?.(durationMs);
-            return durationMs;
-          }
-          onSeek?.(next);
-          return next;
-        });
-      }
-      lastTickTimeRef.current = now;
-      playTimerRef.current = requestAnimationFrame(runPlayback);
-    },
-    [durationMs, playbackSpeed, onSeek],
-  );
-
+  // Playback loop via requestAnimationFrame
   useEffect(() => {
-    if (isPlaying) {
-      lastTickTimeRef.current = performance.now();
-      playTimerRef.current = requestAnimationFrame(runPlayback);
-    } else {
+    if (!isPlaying) {
       if (playTimerRef.current) {
         cancelAnimationFrame(playTimerRef.current);
         playTimerRef.current = null;
       }
       lastTickTimeRef.current = 0;
+      return;
     }
 
+    let cancelled = false;
+    lastTickTimeRef.current = performance.now();
+
+    function runPlayback(now: number) {
+      if (cancelled) return;
+      if (lastTickTimeRef.current > 0) {
+        const delta = (now - lastTickTimeRef.current) * playbackSpeed;
+        const next = Math.min(durationMs, currentTimeRef.current + delta);
+        currentTimeRef.current = next;
+        setSeekOverride({ basePropMs: currentTimestampMs, valueMs: next });
+        onSeek?.(next);
+        if (next >= durationMs) {
+          setIsPlaying(false);
+          lastTickTimeRef.current = 0;
+          return;
+        }
+      }
+      lastTickTimeRef.current = now;
+      if (!cancelled) {
+        playTimerRef.current = requestAnimationFrame(runPlayback);
+      }
+    }
+
+    playTimerRef.current = requestAnimationFrame(runPlayback);
+
     return () => {
+      cancelled = true;
       if (playTimerRef.current) {
         cancelAnimationFrame(playTimerRef.current);
+        playTimerRef.current = null;
       }
+      lastTickTimeRef.current = 0;
     };
-  }, [isPlaying, runPlayback]);
+  }, [isPlaying, durationMs, playbackSpeed, onSeek, currentTimestampMs]);
 
   const formatTimestamp = (ms: number) => {
     const totalSec = Math.floor(ms / 1000);
