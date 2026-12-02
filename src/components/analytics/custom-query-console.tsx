@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   DuckDbWasmService,
   QueryResult,
@@ -40,28 +40,40 @@ export const CustomQueryConsole: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<"table" | "chart">("table");
 
-  const duckDb = DuckDbWasmService.getInstance();
-
-  useEffect(() => {
-    handleRunQuery(PRESET_QUERIES[0].sql);
-  }, []);
-
-  const handleRunQuery = async (sqlToRun?: string) => {
+  const executeSql = useCallback(async (sqlToRun: string) => {
     setIsLoading(true);
     try {
-      const q = sqlToRun || query;
-      const res = await duckDb.executeQuery(q);
+      const res = await DuckDbWasmService.getInstance().executeQuery(sqlToRun);
       setResults(res);
     } catch (err) {
       console.error("DuckDB query failed:", err);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
+
+  const handleRunQuery = useCallback(
+    async (sqlToRun?: string) => {
+      await executeSql(sqlToRun || query);
+    },
+    [executeSql, query]
+  );
+
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (active) {
+        void executeSql(PRESET_QUERIES[0].sql);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [executeSql]);
 
   const handleExportCsv = () => {
     if (!results) return;
-    const csvContent = duckDb.exportToCsv(results);
+    const csvContent = DuckDbWasmService.getInstance().exportToCsv(results);
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
