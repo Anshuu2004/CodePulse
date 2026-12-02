@@ -46,6 +46,10 @@ export default function PublicProfilePage({
   const { data: user, isLoading } = usePublicUserProfile(username);
   const { data: currentUser } = useCurrentUser();
   const [searchInput, setSearchInput] = useState("");
+  const [followersOverride, setFollowersOverride] = useState<{
+    username: string;
+    count: number;
+  } | null>(null);
 
   if (isLoading) {
     return (
@@ -154,8 +158,8 @@ export default function PublicProfilePage({
   const displayLanguages = user.languages || [];
   const contributionData = user.stats?.contributionData || [];
   const isMe = currentUser?.username?.toLowerCase() === user.username?.toLowerCase();
-  const [activeFollowersCount, setActiveFollowersCount] = useState<number | null>(null);
-  const displayedFollowers = activeFollowersCount !== null ? activeFollowersCount : stats.followers || 0;
+  const displayedFollowers =
+    followersOverride?.username === user.username ? followersOverride.count : stats.followers || 0;
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto pb-16">
@@ -244,7 +248,9 @@ export default function PublicProfilePage({
                   targetUserId={user.id}
                   targetUsername={user.username}
                   initialFollowersCount={stats.followers || 0}
-                  onFollowChange={(_, count) => setActiveFollowersCount(count)}
+                  onFollowChange={(_, count) =>
+                    setFollowersOverride({ username: user.username, count })
+                  }
                 />
                 <button
                   type="button"
