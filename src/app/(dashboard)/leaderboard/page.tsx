@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "motion/react";
 import { useInView } from "react-intersection-observer";
@@ -49,23 +49,50 @@ function FollowButton({
   initialFollowers?: number;
 }) {
   const { isFollowing, follow, unfollow, isPending } = useFollowStatus(targetId, targetUsername);
-  const [optimisticFollowing, setOptimisticFollowing] = useState(isFollowing);
+  const [optimisticState, setOptimisticState] = useState<{
+    baseFollowing: boolean;
+    value: boolean;
+  } | null>(null);
   const [followerOffset, setFollowerOffset] = useState(0);
+  const isSubmittingRef = useRef(false);
+
+  const optimisticFollowing =
+    optimisticState && optimisticState.baseFollowing === isFollowing
+      ? optimisticState.value
+      : isFollowing;
 
   useEffect(() => {
-    setOptimisticFollowing(isFollowing);
-  }, [isFollowing]);
+    if (!isPending) {
+      isSubmittingRef.current = false;
+    }
+  }, [isPending]);
 
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (optimisticFollowing) {
-      setOptimisticFollowing(false);
-      setFollowerOffset((prev) => prev - 1);
-      unfollow(targetId);
+    if (isPending || isSubmittingRef.current) return;
+
+    const currentlyFollowing = optimisticFollowing;
+    const nextFollowing = !currentlyFollowing;
+    const delta = nextFollowing ? 1 : -1;
+
+    isSubmittingRef.current = true;
+    setOptimisticState({ baseFollowing: isFollowing, value: nextFollowing });
+    setFollowerOffset((prev) => prev + delta);
+
+    const callbacks = {
+      onError: () => {
+        setOptimisticState({ baseFollowing: isFollowing, value: currentlyFollowing });
+        setFollowerOffset((prev) => prev - delta);
+      },
+      onSettled: () => {
+        isSubmittingRef.current = false;
+      },
+    };
+
+    if (currentlyFollowing) {
+      unfollow(targetId, callbacks);
     } else {
-      setOptimisticFollowing(true);
-      setFollowerOffset((prev) => prev + 1);
-      follow(targetId);
+      follow(targetId, callbacks);
     }
   };
 
@@ -419,6 +446,7 @@ export default function LeaderboardPage() {
 
                   return (
                     <FollowButton
+                      key={targetId}
                       targetId={targetId}
                       targetUsername={(selectedUser as any)?.username}
                       initialFollowers={(selectedUser as any)?.followers || 0}

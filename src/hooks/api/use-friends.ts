@@ -100,8 +100,14 @@ export function useFollowStatus(targetUserId?: string, targetUsername?: string) 
   return {
     isFollowing,
     followersCount: followersQuery.data?.length,
-    follow: (id: string) => followMutation.mutate(id),
-    unfollow: (id: string) => unfollowMutation.mutate(id),
+    follow: (
+      id: string,
+      options?: { onSuccess?: () => void; onError?: (err: unknown) => void; onSettled?: () => void }
+    ) => followMutation.mutate(id, options),
+    unfollow: (
+      id: string,
+      options?: { onSuccess?: () => void; onError?: (err: unknown) => void; onSettled?: () => void }
+    ) => unfollowMutation.mutate(id, options),
     isPending: followMutation.isPending || unfollowMutation.isPending,
   };
 }
