@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { AchievementShareModal, BattleVictoryShareData } from './achievement-share-modal';
+import type { Achievement } from '@/types';
 
 describe('AchievementShareModal Component', () => {
-  const mockAchievement: any = {
+  const mockAchievement: Achievement = {
     id: 'ach_1',
     title: 'CodePulse Champion',
     description: 'Ranked in the top 1% global leaderboards',
@@ -14,8 +15,8 @@ describe('AchievementShareModal Component', () => {
     rarity: 'legendary',
     isUnlocked: true,
     progress: 100,
-    maxProgress: 100,
-    unlockedAt: new Date(),
+    target: 100,
+    unlockedAt: new Date().toISOString(),
   };
 
   it('renders achievement details and opengraph preview', () => {
@@ -27,9 +28,11 @@ describe('AchievementShareModal Component', () => {
       />
     );
 
-    expect(screen.getByText(/CodePulse Champion/i)).toBeInTheDocument();
-    expect(screen.getByText('Ranked in the top 1% global leaderboards')).toBeInTheDocument();
-    expect(screen.getByTestId('opengraph-preview-card')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /CodePulse Champion/i })).toBeInTheDocument();
+    expect(screen.getByText('Ranked in the top 1% global leaderboards', { selector: 'p[data-slot="dialog-description"]' })).toBeInTheDocument();
+    const previewCard = screen.getByTestId('opengraph-preview-card');
+    expect(previewCard).toBeInTheDocument();
+    expect(within(previewCard).getByTestId('opengraph-preview-title')).toHaveTextContent('CodePulse Champion');
     expect(screen.getByText('codepulse.dev')).toBeInTheDocument();
   });
 
@@ -50,8 +53,8 @@ describe('AchievementShareModal Component', () => {
       />
     );
 
-    expect(screen.getByText(/Victory Over CodeNinja42/i)).toBeInTheDocument();
-    expect(screen.getByText(/\+35 ELO/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Victory Over CodeNinja42/i })).toBeInTheDocument();
+    expect(screen.getAllByText(/\+35 ELO/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/\+250 XP Reward/i)).toBeInTheDocument();
     expect(screen.getByTestId('opengraph-preview-card')).toBeInTheDocument();
   });
@@ -73,6 +76,8 @@ describe('AchievementShareModal Component', () => {
 
     const copyBtn = screen.getByRole('button', { name: /copy link/i });
     fireEvent.click(copyBtn);
-    expect(navigator.clipboard.writeText).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalled();
+    });
   });
 });

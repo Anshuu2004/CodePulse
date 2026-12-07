@@ -334,6 +334,7 @@ export function ShareAchievementDialog({
           {activeTab === "card" && (
             <div
               data-testid="opengraph-preview-card"
+              aria-hidden="true"
               className={cn(
                 "p-5 sm:p-6 rounded-2xl border text-center space-y-3",
                 "bg-slate-50 dark:bg-white/[0.03] border-slate-200/80 dark:border-white/[0.08]"
@@ -343,10 +344,16 @@ export function ShareAchievementDialog({
                 {isVictory ? <Swords className="w-8 h-8" /> : <Award className="w-8 h-8" />}
               </div>
               <div>
-                <div className="text-base sm:text-lg font-bold text-slate-900 dark:text-white">
+                <div
+                  data-testid="opengraph-preview-title"
+                  className="text-base sm:text-lg font-bold text-slate-900 dark:text-white"
+                >
                   {title}
                 </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
+                <div
+                  data-testid="opengraph-preview-desc"
+                  className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto"
+                >
                   {description}
                 </div>
               </div>

@@ -39,7 +39,8 @@ describe("ShareAchievementDialog - Escape Key Listener & Accessibility", () => {
     expect(dialog).toHaveAttribute("aria-labelledby", "share-achievement-title");
     expect(dialog).toHaveAttribute("aria-describedby", "share-achievement-desc");
 
-    expect(screen.getByText("Algorithm Grandmaster")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Algorithm Grandmaster" })).toBeInTheDocument();
+    expect(screen.getByTestId("opengraph-preview-card")).toHaveAttribute("aria-hidden", "true");
     expect(screen.getByRole("button", { name: "Close share achievement dialog" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Copy Link/i })).toBeInTheDocument();
   });
@@ -128,9 +129,9 @@ describe("ShareAchievementDialog - Escape Key Listener & Accessibility", () => {
       />
     );
 
-    expect(screen.getByText("Victory Over CodeSlayer")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Victory Over CodeSlayer" })).toBeInTheDocument();
     expect(screen.getByText("+45 ELO")).toBeInTheDocument();
-    expect(screen.getByText("+300 XP")).toBeInTheDocument();
+    expect(screen.getByText(/\+300 XP/, { selector: "#share-achievement-desc" })).toBeInTheDocument();
   });
 
   it("triggers clipboard copy on Copy Link click", async () => {
@@ -151,6 +152,8 @@ describe("ShareAchievementDialog - Escape Key Listener & Accessibility", () => {
     const copyBtn = screen.getByRole("button", { name: /Copy Link/i });
     fireEvent.click(copyBtn);
 
-    expect(navigator.clipboard.writeText).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(navigator.clipboard.writeText).toHaveBeenCalled();
+    });
   });
 });
