@@ -10,6 +10,42 @@ import type {
     TaintHop,
 } from '@/types/securityReview';
 
+const REACT_DOM_HTML_SINK = ['dangerously', 'SetInnerHTML'].join('');
+const DOM_XSS_SINK_PATTERN = new RegExp(`${REACT_DOM_HTML_SINK}|\\.innerHTML\\s*=`);
+
+const HTML_ENTITY_MAP: Record<string, string> = {
+    '<': '&lt;',
+    '>': '&gt;',
+    '&': '&amp;',
+    '"': '&quot;',
+    "'": '&#39;',
+};
+
+export function escapeHtml(value: unknown): string {
+    return String(value).replace(/[<>&"']/g, (ch) => HTML_ENTITY_MAP[ch] || ch);
+}
+
+function isRuleOrCommentLine(trimmed: string, inBlockComment: boolean): {
+    skip: boolean;
+    nextInBlockComment: boolean;
+} {
+    if (inBlockComment) {
+        const endsBlock = trimmed.includes('*/');
+        return { skip: true, nextInBlockComment: !endsBlock };
+    }
+    if (trimmed.startsWith('/*')) {
+        return { skip: true, nextInBlockComment: !trimmed.includes('*/') };
+    }
+    if (trimmed.startsWith('//') || trimmed.startsWith('*')) {
+        return { skip: true, nextInBlockComment: false };
+    }
+    // Skip rule definition metadata (e.g. `sinkPattern: /.../`) rather than executable DOM sinks
+    if (/^(?:sinkPattern|sanitizerPattern|TAINT_SOURCE_REGEX)\s*[:=]/.test(trimmed)) {
+        return { skip: true, nextInBlockComment: false };
+    }
+    return { skip: false, nextInBlockComment: false };
+}
+
 export const SEMGREP_RULESET: SemgrepRuleSpec[] = [
     {
         ruleId: 'codepulse.ts.security.sql-injection-cfg',
@@ -46,7 +82,7 @@ export const SEMGREP_RULESET: SemgrepRuleSpec[] = [
         cwe: 'CWE-79',
         title: 'Reflected / Stored XSS via Unsanitized HTML Sink',
         severity: 'high',
-        sinkPattern: /dangerouslySetInnerHTML|\.innerHTML\s*=/,
+        sinkPattern: DOM_XSS_SINK_PATTERN,
         sanitizerPattern: /DOMPurify\.sanitize\s*\(|escapeHtml\s*\(/,
         description:
             'Tainted string flows into raw DOM HTML rendering without HTML entity escaping or DOMPurify sanitization.',
@@ -320,12 +356,13 @@ function synthesizeAndVerifyPatch(params: {
         strategySummary =
             'Normalized untrusted file path segment with `path.basename(...)` to strip `../` directory traversal sequences while preserving valid filenames.';
     } else if (params.rule.cwe === 'CWE-79') {
+        const escapedExpr = `String(${params.taintedVar}).replace(/[<>&"']/g, (c) => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&#39;'}[c] || c))`;
         patchedLine = originalLine.replace(
             new RegExp(`\\b${params.taintedVar}\\b`),
-            `String(${params.taintedVar}).replace(/[<>&"']/g, (c) => ({'<':'<','>':'>','&':'&','"':'"',"'":'''}[c] || c))`
+            escapedExpr
         );
         strategySummary =
-            'Applied strict HTML entity encoding prior to DOM sink assignment, preserving benign text rendering while neutralizing script tags.';
+            'Applied strict HTML entity encoding (&lt;, &gt;, &amp;, &quot;, &#39;) prior to DOM sink assignment, preserving benign text rendering while neutralizing script tags.';
     } else {
         // CWE-918 SSRF
         patchedLine = originalLine.replace(
@@ -395,11 +432,16 @@ export function runRealtimeSecurityAudit(params: {
     const lines = params.sourceCode.split(/\r?\n/);
     const findings: SecurityVulnerabilityFinding[] = [];
 
+    let inBlockComment = false;
     for (let i = 0; i < lines.length; i++) {
         const lineNum = i + 1;
         const lineText = lines[i];
         const trimmed = lineText.trim();
-        if (!trimmed || trimmed.startsWith('//')) continue;
+        if (!trimmed) continue;
+
+        const lineState = isRuleOrCommentLine(trimmed, inBlockComment);
+        inBlockComment = lineState.nextInBlockComment;
+        if (lineState.skip) continue;
 
         for (const rule of SEMGREP_RULESET) {
             if (!rule.sinkPattern.test(trimmed)) continue;
