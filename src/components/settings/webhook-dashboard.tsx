@@ -34,8 +34,8 @@ export const WebhookDashboardSection: React.FC = () => {
       attemptCount: 1,
       maxAttempts: 5,
       isDeadLetter: false,
-      createdAt: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
-      deliveredAt: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
+      createdAt: "2026-05-01T11:48:00.000Z",
+      deliveredAt: "2026-05-01T11:48:00.000Z",
     },
     {
       id: "del_102",
@@ -48,7 +48,7 @@ export const WebhookDashboardSection: React.FC = () => {
       maxAttempts: 5,
       isDeadLetter: true,
       error: "Exhausted 5 delivery attempts. Gateway Timeout (504)",
-      createdAt: new Date(Date.now() - 1000 * 60 * 120).toISOString(),
+      createdAt: "2026-05-01T10:00:00.000Z",
     },
     {
       id: "del_103",
@@ -61,7 +61,7 @@ export const WebhookDashboardSection: React.FC = () => {
       maxAttempts: 5,
       isDeadLetter: false,
       error: "Bad Gateway 502: Next attempt in 15m",
-      createdAt: new Date(Date.now() - 1000 * 60 * 5).toISOString(),
+      createdAt: "2026-05-01T11:55:00.000Z",
     },
   ]);
 
