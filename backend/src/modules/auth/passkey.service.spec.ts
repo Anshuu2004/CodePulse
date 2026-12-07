@@ -365,4 +365,100 @@ describe('PasskeyService (Hardware-Only Policy & Registration Enforcement)', () 
     expect(verified.verified).toBe(true);
     expect(verified.newSignCount).toBe(2);
   });
+
+  it('throws UnauthorizedException instead of SyntaxError on malformed clientDataJSON (Issue #7770)', async () => {
+    const opts = await passkeyService.generateRegistrationOptions({
+      userId: 'malformed-user',
+      username: 'malformed',
+      userRole: 'USER',
+    });
+
+    const clientDataJSON = Buffer.from(
+      JSON.stringify({
+        type: 'webauthn.create',
+        challenge: opts.challenge,
+        origin: 'https://codepulse.dev',
+      }),
+    );
+    const clientDataHash = createHash('sha256').update(clientDataJSON).digest();
+    const authData = buildAuthData(
+      'codepulse.dev',
+      '00000000-0000-0000-0000-000000000000',
+      randomBytes(32),
+      credKeys.publicKey,
+    );
+
+    const signer = createSign('SHA256');
+    signer.update(Buffer.concat([authData, clientDataHash]));
+    signer.end();
+    const sig = signer.sign(credKeys.privateKey);
+
+    const attestationObject = encodeCbor({
+      fmt: 'packed',
+      authData,
+      attStmt: { alg: -7, sig },
+    });
+
+    const registered = await passkeyService.verifyAndRegisterPasskey({
+      userId: 'malformed-user',
+      username: 'malformed',
+      userRole: 'USER',
+      attestationObject,
+      clientDataJSON,
+    });
+
+    await passkeyService.generateAuthenticationOptions('malformed-user');
+
+    await expect(
+      passkeyService.verifyAuthenticationAssertion({
+        userId: 'malformed-user',
+        credentialId: registered.credential.credentialId,
+        authenticatorData: Buffer.alloc(37),
+        clientDataJSON: Buffer.from('{not-valid-json'),
+        signature: Buffer.alloc(64),
+      }),
+    ).rejects.toThrow('Malformed assertion clientDataJSON');
+  });
+
+  it('prevents concurrent TOCTOU challenge replay in Redis (Issue #7770)', async () => {
+    const store = new Map<string, string>();
+    const mockRedis = {
+      status: 'ready',
+      get: jest.fn(async (key: string) => store.get(key) ?? null),
+      set: jest.fn(async (key: string, value: string) => {
+        store.set(key, value);
+        return 'OK' as const;
+      }),
+      del: jest.fn(async (key: string) => (store.delete(key) ? 1 : 0)),
+      disconnect: jest.fn(),
+    };
+
+    const redisPasskey = new PasskeyService(undefined, {
+      disableRedis: true,
+      rpId: 'codepulse.dev',
+      expectedOrigin: 'https://codepulse.dev',
+    });
+    (redisPasskey as any).redisClient = mockRedis;
+
+    const challengeKey = 'webauthn:challenge:authentication:race-user';
+    store.set(
+      challengeKey,
+      JSON.stringify({
+        challenge: 'test-challenge',
+        userId: 'race-user',
+        username: 'race-user',
+        userRole: 'USER',
+        type: 'authentication',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+
+    const [first, second] = await Promise.all([
+      (redisPasskey as any).consumePendingChallenge('race-user', 'authentication'),
+      (redisPasskey as any).consumePendingChallenge('race-user', 'authentication'),
+    ]);
+
+    expect([first, second].filter(Boolean)).toHaveLength(1);
+  });
 });
