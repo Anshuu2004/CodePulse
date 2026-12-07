@@ -16,13 +16,9 @@ import {
   decodeBattleEvent,
   decodeCursorPosition,
   decodeKeystrokeDelta,
-  decodeMatchStatus,
-  decodeTestResult,
   encodeBattleEvent,
   encodeCursorPosition,
   encodeKeystrokeDelta,
-  encodeMatchStatus,
-  encodeTestResult,
 } from '@/lib/proto/battle_events';
 
 export interface ClientBandwidthStats {
@@ -56,6 +52,10 @@ export class BattleSocketClient {
   private negotiatedEncoding: 'binary' | 'json' = 'json';
   private previousDecorations: string[] = [];
 
+  // Reusable scratch payload objects to avoid per-keystroke heap allocations
+  private readonly keystrokeScratch: KeystrokeDelta;
+  private readonly cursorScratch: CursorPosition;
+
   // Client telemetry metrics
   private bandwidthStats: ClientBandwidthStats;
 
@@ -63,6 +63,21 @@ export class BattleSocketClient {
     this.options = {
       preferBinary: true,
       ...options,
+    };
+
+    this.keystrokeScratch = {
+      battleId: this.options.battleId,
+      userId: this.options.userId,
+      sequence: 0,
+      timestamp: 0,
+    };
+
+    this.cursorScratch = {
+      battleId: this.options.battleId,
+      userId: this.options.userId,
+      lineNumber: 1,
+      column: 1,
+      timestamp: 0,
     };
 
     this.bandwidthStats = {
@@ -77,6 +92,26 @@ export class BattleSocketClient {
       savedPercentage: 0,
       negotiatedEncoding: this.options.preferBinary ? 'binary' : 'json',
     };
+  }
+
+  private static estimateKeystrokeJsonBytes(k: KeystrokeDelta): number {
+    return (
+      118 +
+      k.battleId.length +
+      k.userId.length +
+      (k.key ? k.key.length : 0) +
+      (k.patchSnippet ? k.patchSnippet.length : 0)
+    );
+  }
+
+  private static estimateCursorJsonBytes(c: CursorPosition): number {
+    return 104 + c.battleId.length + c.userId.length;
+  }
+
+  private static estimateEnvelopeJsonBytes(env: BattleEventEnvelope): number {
+    if (env.keystroke) return 38 + BattleSocketClient.estimateKeystrokeJsonBytes(env.keystroke);
+    if (env.cursor) return 38 + BattleSocketClient.estimateCursorJsonBytes(env.cursor);
+    return 160;
   }
 
   /**
@@ -125,11 +160,15 @@ export class BattleSocketClient {
       this.handleIncomingBinary(arrayBuffer);
     });
 
-    // Handle specialized binary streams
+    // Handle specialized binary streams without per-packet JSON serialization
     this.socket.on('battle:keystroke_binary', (arrayBuffer: ArrayBuffer) => {
       try {
         const keystroke = decodeKeystrokeDelta(arrayBuffer);
-        this.trackPacketStats(arrayBuffer.byteLength, JSON.stringify(keystroke).length, true);
+        this.trackPacketStats(
+          arrayBuffer.byteLength,
+          BattleSocketClient.estimateKeystrokeJsonBytes(keystroke),
+          true,
+        );
         this.options.onKeystroke?.(keystroke);
       } catch {
         // Fallback or ignore malformed
@@ -139,7 +178,11 @@ export class BattleSocketClient {
     this.socket.on('battle:cursor_binary', (arrayBuffer: ArrayBuffer) => {
       try {
         const cursor = decodeCursorPosition(arrayBuffer);
-        this.trackPacketStats(arrayBuffer.byteLength, JSON.stringify(cursor).length, true);
+        this.trackPacketStats(
+          arrayBuffer.byteLength,
+          BattleSocketClient.estimateCursorJsonBytes(cursor),
+          true,
+        );
         this.options.onCursor?.(cursor);
       } catch {
         // Fallback or ignore malformed
@@ -147,7 +190,7 @@ export class BattleSocketClient {
     });
 
     // JSON fallbacks for backward compatibility
-    this.socket.on('opponent_keystroke_stream', (data: any) => {
+    this.socket.on('opponent_keystroke_stream', (data: Partial<KeystrokeDelta> & { battleId: string; userId: string }) => {
       const jsonLen = JSON.stringify(data).length;
       this.trackPacketStats(jsonLen, jsonLen, false);
       this.options.onKeystroke?.({
@@ -160,7 +203,7 @@ export class BattleSocketClient {
       });
     });
 
-    this.socket.on('battle:cursor_stream', (data: any) => {
+    this.socket.on('battle:cursor_stream', (data: CursorPosition) => {
       const jsonLen = JSON.stringify(data).length;
       this.trackPacketStats(jsonLen, jsonLen, false);
       this.options.onCursor?.(data);
@@ -176,8 +219,11 @@ export class BattleSocketClient {
     try {
       const envelope = decodeBattleEvent(buffer);
       const binaryLen = buffer instanceof ArrayBuffer ? buffer.byteLength : buffer.length;
-      const jsonLen = JSON.stringify(envelope).length;
-      this.trackPacketStats(binaryLen, jsonLen, true);
+      this.trackPacketStats(
+        binaryLen,
+        BattleSocketClient.estimateEnvelopeJsonBytes(envelope),
+        true,
+      );
 
       if (envelope.keystroke) {
         this.options.onKeystroke?.(envelope.keystroke);
@@ -201,23 +247,23 @@ export class BattleSocketClient {
   public sendKeystroke(delta: Partial<KeystrokeDelta>): void {
     if (!this.socket) return;
 
-    const fullPayload: KeystrokeDelta = {
-      battleId: this.options.battleId,
-      userId: this.options.userId,
-      sequence: delta.sequence || 0,
-      timestamp: delta.timestamp || Date.now(),
-      cursorPosition: delta.cursorPosition,
-      deltaLength: delta.deltaLength,
-      keystrokeType: delta.keystrokeType,
-      key: delta.key,
-      patchSnippet: delta.patchSnippet,
-      isTypoCorrection: delta.isTypoCorrection,
-    };
+    const fullPayload = this.keystrokeScratch;
+    fullPayload.sequence = delta.sequence || 0;
+    fullPayload.timestamp = delta.timestamp || Date.now();
+    fullPayload.cursorPosition = delta.cursorPosition;
+    fullPayload.deltaLength = delta.deltaLength;
+    fullPayload.keystrokeType = delta.keystrokeType;
+    fullPayload.key = delta.key;
+    fullPayload.patchSnippet = delta.patchSnippet;
+    fullPayload.isTypoCorrection = delta.isTypoCorrection;
 
     if (this.negotiatedEncoding === 'binary') {
       const binary = encodeKeystrokeDelta(fullPayload);
-      const jsonBytes = JSON.stringify(fullPayload).length;
-      this.trackSentStats(binary.byteLength, jsonBytes, true);
+      this.trackSentStats(
+        binary.byteLength,
+        BattleSocketClient.estimateKeystrokeJsonBytes(fullPayload),
+        true,
+      );
       this.socket.emit('battle:binary_event', binary.buffer);
     } else {
       const jsonBytes = JSON.stringify(fullPayload).length;
@@ -238,22 +284,22 @@ export class BattleSocketClient {
   public sendCursor(cursor: Partial<CursorPosition>): void {
     if (!this.socket) return;
 
-    const fullCursor: CursorPosition = {
-      battleId: this.options.battleId,
-      userId: this.options.userId,
-      lineNumber: cursor.lineNumber || 1,
-      column: cursor.column || 1,
-      selectionStartLine: cursor.selectionStartLine,
-      selectionStartColumn: cursor.selectionStartColumn,
-      selectionEndLine: cursor.selectionEndLine,
-      selectionEndColumn: cursor.selectionEndColumn,
-      timestamp: cursor.timestamp || Date.now(),
-    };
+    const fullCursor = this.cursorScratch;
+    fullCursor.lineNumber = cursor.lineNumber || 1;
+    fullCursor.column = cursor.column || 1;
+    fullCursor.selectionStartLine = cursor.selectionStartLine;
+    fullCursor.selectionStartColumn = cursor.selectionStartColumn;
+    fullCursor.selectionEndLine = cursor.selectionEndLine;
+    fullCursor.selectionEndColumn = cursor.selectionEndColumn;
+    fullCursor.timestamp = cursor.timestamp || Date.now();
 
     if (this.negotiatedEncoding === 'binary') {
       const binary = encodeCursorPosition(fullCursor);
-      const jsonBytes = JSON.stringify(fullCursor).length;
-      this.trackSentStats(binary.byteLength, jsonBytes, true);
+      this.trackSentStats(
+        binary.byteLength,
+        BattleSocketClient.estimateCursorJsonBytes(fullCursor),
+        true,
+      );
       this.socket.emit('battle:cursor_move', binary.buffer);
     } else {
       const jsonBytes = JSON.stringify(fullCursor).length;
@@ -308,7 +354,10 @@ export class BattleSocketClient {
   /**
    * Directly updates Monaco Editor cursor decorators without overhead.
    */
-  public applyCursorDecoration(editor: any, cursor: CursorPosition): string[] {
+  public applyCursorDecoration(
+    editor: { deltaDecorations?: (oldDecorations: string[], newDecorations: unknown[]) => string[] } | null | undefined,
+    cursor: CursorPosition,
+  ): string[] {
     if (!editor || typeof editor.deltaDecorations !== 'function') {
       return [];
     }
@@ -426,8 +475,8 @@ export class BattleSocketClient {
       },
     };
 
-    // Warmup
-    for (let i = 0; i < 50; i++) {
+    // Warmup JIT compiler sufficiently before micro-benchmarking
+    for (let i = 0; i < 250; i++) {
       const b = encodeBattleEvent(sampleEnvelope);
       decodeBattleEvent(b);
     }
