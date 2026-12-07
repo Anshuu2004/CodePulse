@@ -61,4 +61,23 @@ describe("SuddenDeathBanner", () => {
 
     expect(onTimeExpiredMock).toHaveBeenCalled();
   });
+
+  it("keeps fallback expiration target stable across re-renders when endsAt is omitted", () => {
+    const { rerender } = render(
+      <SuddenDeathBanner durationSeconds={60} puzzleTitle="Initial Title" />
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(10000);
+    });
+    expect(screen.getByTestId("countdown-digits")).toHaveTextContent("00:50");
+
+    // Trigger parent re-render with changed props while durationSeconds stays equal
+    rerender(<SuddenDeathBanner durationSeconds={60} puzzleTitle="Updated Title" />);
+
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByTestId("countdown-digits")).toHaveTextContent("00:45");
+  });
 });

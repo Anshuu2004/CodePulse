@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Skull,
@@ -68,13 +68,14 @@ export function SuddenDeathBanner({
   onOpenEditor,
   className,
 }: SuddenDeathBannerProps) {
-  // Target expiration timestamp
-  const targetTime = useMemo(() => {
-    return endsAt || Date.now() + durationSeconds * 1000;
-  }, [endsAt, durationSeconds]);
+  // Target expiration timestamp (stable fallback initialized once on mount)
+  const [fallbackEndsAt] = useState<number>(
+    () => Date.now() + durationSeconds * 1000
+  );
+  const targetTime = endsAt ?? fallbackEndsAt;
 
   const [remainingMs, setRemainingMs] = useState<number>(() =>
-    Math.max(0, targetTime - Date.now())
+    endsAt !== undefined ? Math.max(0, endsAt - Date.now()) : durationSeconds * 1000
   );
   const [isMuted, setIsMuted] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
