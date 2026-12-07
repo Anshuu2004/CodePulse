@@ -68,7 +68,7 @@ export class VirtualScrollEngine {
   private viewportHeight = 600;
   private scrollY = 0;
   private velocityY = 0;
-  private readonly friction = 0.94; // Inertial decay
+  private readonly friction = 0.88; // Inertial decay converges to rest within ~50 frames
 
   constructor(rowHeight = 48, bufferRows = 5) {
     this.rowHeight = rowHeight;
