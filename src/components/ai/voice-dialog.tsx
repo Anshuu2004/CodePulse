@@ -79,7 +79,7 @@ export const VoiceDialog: React.FC<VoiceDialogProps> = ({
           <div className="space-y-3 p-4 rounded-xl bg-white/[0.02] border border-white/5">
             <div className="text-xs text-slate-400">
               <span className="font-semibold text-slate-300">You asked: </span>
-              "{transcript}"
+              &quot;{transcript}&quot;
             </div>
 
             {response && (
