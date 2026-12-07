@@ -1,13 +1,34 @@
-export class WebRtcBattleMesh {
+export interface WebRtcKeystrokePayload {
+  battleId?: string;
+  userId?: string;
+  sequence?: number;
+  timestamp?: number;
+  cursorPosition?: number;
+  deltaLength?: number;
+  key?: string;
+  patchSnippet?: string;
+  [key: string]: unknown;
+}
+
+export interface WebRtcSignalPayload {
+  type: 'offer' | 'answer' | 'candidate';
+  candidate?: RTCIceCandidate;
+  sdp?: string;
+}
+
+export class WebRtcBattleMesh<TPayload = WebRtcKeystrokePayload> {
   private peerConnection: RTCPeerConnection | null = null;
   private dataChannel: RTCDataChannel | null = null;
-  private onKeystrokeSync?: (data: any) => void;
+  private onKeystrokeSync?: (data: TPayload) => void;
 
-  constructor(onKeystrokeSync?: (data: any) => void) {
+  constructor(onKeystrokeSync?: (data: TPayload) => void) {
     this.onKeystrokeSync = onKeystrokeSync;
   }
 
-  public initializePeer(isInitiator: boolean, onSignal: (signal: any) => void) {
+  public initializePeer(
+    isInitiator: boolean,
+    onSignal: (signal: WebRtcSignalPayload) => void,
+  ): void {
     if (typeof window === 'undefined') return;
 
     this.peerConnection = new RTCPeerConnection({
@@ -37,17 +58,20 @@ export class WebRtcBattleMesh {
     }
   }
 
-  private setupDataChannel(channel: RTCDataChannel) {
+  private setupDataChannel(channel: RTCDataChannel): void {
     channel.onmessage = (event) => {
-      if (this.onKeystrokeSync) {
+      if (this.onKeystrokeSync && typeof event.data === 'string') {
         try {
-          this.onKeystrokeSync(JSON.parse(event.data));
-        } catch {}
+          const parsed = JSON.parse(event.data) as TPayload;
+          this.onKeystrokeSync(parsed);
+        } catch {
+          // Ignore malformed JSON frames
+        }
       }
     };
   }
 
-  public sendKeystrokeP2P(data: any): boolean {
+  public sendKeystrokeP2P(data: TPayload): boolean {
     if (this.dataChannel && this.dataChannel.readyState === 'open') {
       this.dataChannel.send(JSON.stringify(data));
       return true;
