@@ -1,12 +1,78 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
-import { NotificationOutbox } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CLAIM_NOTIFICATION_SQL,
   MAX_NOTIFICATION_ATTEMPTS,
+  type NotificationTypeValue,
 } from './notification-outbox';
+
+export interface NotificationOutboxRecord {
+  id: string;
+  userId: string;
+  type: NotificationTypeValue;
+  title: string;
+  message: string;
+  attempts: number;
+}
+
+export interface NotificationOutboxUpdateManyArgs {
+  where?: {
+    id?: string;
+    status?: string;
+    leaseToken?: string;
+    attempts?: number | { gte: number };
+    leaseExpiresAt?: { lte?: Date; gt?: Date } | null;
+  };
+  data: {
+    status?: string;
+    attempts?: number;
+    nextAttemptAt?: Date;
+    deliveredAt?: Date;
+    lastError?: string | null;
+    leaseToken?: string | null;
+    leaseExpiresAt?: Date | null;
+  };
+}
+
+export interface NotificationUpsertArgs {
+  where: { id: string };
+  create: {
+    id: string;
+    userId: string;
+    type: NotificationTypeValue;
+    title: string;
+    message: string;
+  };
+  update: Record<string, never>;
+}
+
+interface NotificationOutboxTxAdapter {
+  notificationOutbox: {
+    updateMany(
+      args: NotificationOutboxUpdateManyArgs,
+    ): Promise<{ count: number }>;
+  };
+  notification: {
+    upsert(args: NotificationUpsertArgs): Promise<unknown>;
+  };
+}
+
+interface NotificationOutboxPrismaAdapter {
+  notificationOutbox: {
+    updateMany(
+      args: NotificationOutboxUpdateManyArgs,
+    ): Promise<{ count: number }>;
+  };
+  $queryRawUnsafe<T = NotificationOutboxRecord[]>(
+    query: string,
+    ...values: unknown[]
+  ): Promise<T>;
+  $transaction<T>(
+    fn: (tx: NotificationOutboxTxAdapter) => Promise<T>,
+  ): Promise<T>;
+}
 
 @Injectable()
 export class NotificationOutboxService {
@@ -14,6 +80,10 @@ export class NotificationOutboxService {
   private running = false;
 
   constructor(private readonly prisma: PrismaService) {}
+
+  private get db(): NotificationOutboxPrismaAdapter {
+    return this.prisma as unknown as NotificationOutboxPrismaAdapter;
+  }
 
   @Interval(2000)
   async tick() {
@@ -34,7 +104,7 @@ export class NotificationOutboxService {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100)
       throw new Error('Batch limit must be 1–100');
     // A crash on the final lease must eventually reach a visible terminal state.
-    await this.prisma.notificationOutbox.updateMany({
+    await this.db.notificationOutbox.updateMany({
       where: {
         status: 'PROCESSING',
         leaseExpiresAt: { lte: now },
@@ -48,7 +118,7 @@ export class NotificationOutboxService {
       },
     });
     const token = randomUUID();
-    const rows = await this.prisma.$queryRawUnsafe<NotificationOutbox[]>(
+    const rows = await this.db.$queryRawUnsafe<NotificationOutboxRecord[]>(
       CLAIM_NOTIFICATION_SQL,
       now,
       new Date(now.getTime() + 60_000),
@@ -59,40 +129,42 @@ export class NotificationOutboxService {
     let delivered = 0;
     for (const row of rows) {
       try {
-        delivered += await this.prisma.$transaction(async (tx) => {
-          const claimed = await tx.notificationOutbox.updateMany({
-            where: {
-              id: row.id,
-              status: 'PROCESSING',
-              leaseToken: token,
-              leaseExpiresAt: { gt: new Date() },
-            },
-            data: {
-              status: 'DELIVERED',
-              deliveredAt: new Date(),
-              leaseToken: null,
-              leaseExpiresAt: null,
-              lastError: null,
-            },
-          });
-          if (claimed.count !== 1) return 0;
-          // Outbox ID is the inbox primary key. Empty update preserves isRead
-          // and the original inbox payload on every replay/repair.
-          await tx.notification.upsert({
-            where: { id: row.id },
-            create: {
-              id: row.id,
-              userId: row.userId,
-              type: row.type,
-              title: row.title,
-              message: row.message,
-            },
-            update: {},
-          });
-          return 1;
-        });
+        delivered += await this.db.$transaction(
+          async (tx: NotificationOutboxTxAdapter) => {
+            const claimed = await tx.notificationOutbox.updateMany({
+              where: {
+                id: row.id,
+                status: 'PROCESSING',
+                leaseToken: token,
+                leaseExpiresAt: { gt: new Date() },
+              },
+              data: {
+                status: 'DELIVERED',
+                deliveredAt: new Date(),
+                leaseToken: null,
+                leaseExpiresAt: null,
+                lastError: null,
+              },
+            });
+            if (claimed.count !== 1) return 0;
+            // Outbox ID is the inbox primary key. Empty update preserves isRead
+            // and the original inbox payload on every replay/repair.
+            await tx.notification.upsert({
+              where: { id: row.id },
+              create: {
+                id: row.id,
+                userId: row.userId,
+                type: row.type,
+                title: row.title,
+                message: row.message,
+              },
+              update: {},
+            });
+            return 1;
+          },
+        );
       } catch {
-        await this.prisma.notificationOutbox.updateMany({
+        await this.db.notificationOutbox.updateMany({
           where: { id: row.id, status: 'PROCESSING', leaseToken: token },
           data: {
             status:
@@ -113,7 +185,7 @@ export class NotificationOutboxService {
   /** Operator-only repair; the durable event and inbox deduplication key remain. */
   async retryFailed(id: string) {
     if (!id || id.length > 100) throw new Error('Invalid outbox ID');
-    return this.prisma.notificationOutbox.updateMany({
+    return this.db.notificationOutbox.updateMany({
       where: { id, status: 'FAILED' },
       data: {
         status: 'PENDING',
