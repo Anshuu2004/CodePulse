@@ -8,7 +8,8 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import { ScyllaKeystrokeService } from '../analytics/scylla-keystroke.service';
 
-export type DisputeStatus = 'PENDING' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED';
+export type DisputeStatus =
+  'PENDING' | 'UNDER_REVIEW' | 'RESOLVED' | 'DISMISSED';
 
 export type DisputeVerdict =
   | 'NULLIFY_MATCH'
@@ -25,8 +26,8 @@ export interface CreateDisputeDto {
   evidenceUrl?: string;
   testCasesStdout?: string;
   testCasesStderr?: string;
-  networkRttTelemetry?: any;
-  tabFocusLogs?: any;
+  networkRttTelemetry?: Record<string, unknown>;
+  tabFocusLogs?: Array<Record<string, unknown>> | Record<string, unknown>;
   finalCodeState?: string;
 }
 
@@ -54,9 +55,136 @@ export interface TimeTravelSnapshot {
   frames: TimeTravelFrame[];
   testCasesStdout?: string;
   testCasesStderr?: string;
-  networkRttTelemetry?: any;
-  tabFocusLogs?: any;
+  networkRttTelemetry?: unknown;
+  tabFocusLogs?: unknown;
   finalCodeState?: string;
+}
+
+export interface BattleRecord {
+  id: string;
+  challengerId: string;
+  opponentId: string;
+  winnerId?: string | null;
+  cancellationReason?: string | null;
+}
+
+export interface DisputeSnapshotRecord {
+  id?: string;
+  disputeId?: string;
+  battleId: string;
+  capturedAt: Date;
+  keystrokeTimeline: unknown;
+  testCasesStdout?: string | null;
+  testCasesStderr?: string | null;
+  networkRttTelemetry?: unknown;
+  tabFocusLogs?: unknown;
+  finalCodeState?: string | null;
+}
+
+export interface MatchDisputeRecord {
+  id: string;
+  battleId: string;
+  filerId: string;
+  accusedId: string;
+  reason?: string;
+  evidenceUrl?: string | null;
+  status: DisputeStatus;
+  adminVerdict?: DisputeVerdict | null;
+  adminNotes?: string | null;
+  resolvedById?: string | null;
+  resolvedAt?: Date | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+  snapshots?: DisputeSnapshotRecord[];
+}
+
+export interface DisputeResolutionFallback {
+  id?: string;
+  success: true;
+  disputeId: string;
+  status: DisputeStatus;
+  verdict: DisputeVerdict;
+  adminVerdict: DisputeVerdict;
+}
+
+interface DisputeTxAdapter {
+  battle: {
+    update(args: {
+      where: { id: string };
+      data: { winnerId?: string | null; cancellationReason?: string };
+    }): Promise<BattleRecord>;
+  };
+  battleRating: {
+    updateMany(args: {
+      where: { userId: string | { in: string[] } };
+      data: { elo: number | { increment: number } | { decrement: number } };
+    }): Promise<{ count: number }>;
+  };
+  user: {
+    update(args: {
+      where: { id: string };
+      data: { isOnline: boolean; settings: Record<string, unknown> };
+    }): Promise<{ id: string }>;
+  };
+  matchDispute: {
+    update(args: {
+      where: { id: string };
+      data: {
+        status: DisputeStatus;
+        adminVerdict: DisputeVerdict;
+        adminNotes: string | null;
+        resolvedById: string;
+        resolvedAt: Date;
+      };
+    }): Promise<MatchDisputeRecord>;
+  };
+}
+
+interface EsportsDisputePrismaAdapter extends DisputeTxAdapter {
+  battle: DisputeTxAdapter['battle'] & {
+    findUnique(args: { where: { id: string } }): Promise<BattleRecord | null>;
+  };
+  matchDispute: DisputeTxAdapter['matchDispute'] & {
+    create(args: {
+      data: {
+        battleId: string;
+        filerId: string;
+        accusedId: string;
+        reason: string;
+        evidenceUrl: string | null;
+        status: DisputeStatus;
+        snapshots: {
+          create: {
+            battleId: string;
+            keystrokeTimeline: TimeTravelFrame[];
+            testCasesStdout: string | null;
+            testCasesStderr: string | null;
+            networkRttTelemetry: Record<string, unknown>;
+            tabFocusLogs:
+              Array<Record<string, unknown>> | Record<string, unknown>;
+            finalCodeState: string;
+          };
+        };
+      };
+      include: { snapshots: boolean };
+    }): Promise<MatchDisputeRecord>;
+    findMany(args: {
+      where?: { status: DisputeStatus };
+      orderBy: { createdAt: 'desc' };
+      include: { snapshots: boolean };
+    }): Promise<MatchDisputeRecord[]>;
+    findUnique(args: {
+      where: { id: string };
+      include?: { snapshots: boolean };
+    }): Promise<MatchDisputeRecord | null>;
+  };
+  disputeSnapshot: {
+    findFirst(args: {
+      where: { disputeId: string };
+      orderBy: { capturedAt: 'desc' };
+    }): Promise<DisputeSnapshotRecord | null>;
+  };
+  $transaction<T>(fn: (tx: DisputeTxAdapter) => Promise<T>): Promise<T>;
 }
 
 @Injectable()
@@ -68,18 +196,22 @@ export class DisputeService {
     @Optional() private readonly scyllaService?: ScyllaKeystrokeService,
   ) {}
 
+  private get db(): EsportsDisputePrismaAdapter | undefined {
+    return this.prisma as unknown as EsportsDisputePrismaAdapter | undefined;
+  }
+
   /**
    * Files a new match dispute and automatically captures a full forensic match snapshot
    * (keystrokes, test case outputs, network RTT, and tab focus events).
    */
-  async fileDispute(dto: CreateDisputeDto): Promise<any> {
+  async fileDispute(dto: CreateDisputeDto): Promise<MatchDisputeRecord> {
     const { battleId, filerId, reason } = dto;
 
-    let battle: any = null;
+    let battle: BattleRecord | null;
     let accusedId = dto.accusedId;
 
-    if (this.prisma) {
-      battle = await this.prisma.battle.findUnique({
+    if (this.db) {
+      battle = await this.db.battle.findUnique({
         where: { id: battleId },
       });
 
@@ -97,7 +229,7 @@ export class DisputeService {
     }
 
     // Capture forensic keystrokes from ScyllaDB or fallback
-    let timelineFrames: any[] = [];
+    let timelineFrames: TimeTravelFrame[] = [];
     if (this.scyllaService) {
       try {
         const packets = await this.scyllaService.getKeystrokesRange({
@@ -114,9 +246,10 @@ export class DisputeService {
           delta: p.delta,
           cursorPosition: p.cursorPos,
         }));
-      } catch (err: any) {
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
         this.logger.warn(
-          `Could not fetch keystroke telemetry from ScyllaDB: ${err.message}`,
+          `Could not fetch keystroke telemetry from ScyllaDB: ${message}`,
         );
       }
     }
@@ -133,7 +266,7 @@ export class DisputeService {
       ];
     }
 
-    let disputeRecord: any = {
+    let disputeRecord: MatchDisputeRecord = {
       id: `dispute-${Date.now()}`,
       battleId,
       filerId,
@@ -145,8 +278,8 @@ export class DisputeService {
       updatedAt: new Date(),
     };
 
-    if (this.prisma) {
-      disputeRecord = await this.prisma.matchDispute.create({
+    if (this.db) {
+      disputeRecord = await this.db.matchDispute.create({
         data: {
           battleId,
           filerId,
@@ -157,11 +290,16 @@ export class DisputeService {
           snapshots: {
             create: {
               battleId,
-              keystrokeTimeline: timelineFrames as any,
+              keystrokeTimeline: timelineFrames,
               testCasesStdout: dto.testCasesStdout || null,
               testCasesStderr: dto.testCasesStderr || null,
-              networkRttTelemetry: dto.networkRttTelemetry || { avgRttMs: 42, jitter: 3 },
-              tabFocusLogs: dto.tabFocusLogs || [{ event: 'blur', timestamp: Date.now() - 5000 }],
+              networkRttTelemetry: dto.networkRttTelemetry || {
+                avgRttMs: 42,
+                jitter: 3,
+              },
+              tabFocusLogs: dto.tabFocusLogs || [
+                { event: 'blur', timestamp: Date.now() - 5000 },
+              ],
               finalCodeState: dto.finalCodeState || '',
             },
           },
@@ -182,12 +320,12 @@ export class DisputeService {
   /**
    * Retrieves all match disputes for admin/moderator review.
    */
-  async getDisputes(status?: DisputeStatus): Promise<any[]> {
-    if (!this.prisma) {
+  async getDisputes(status?: DisputeStatus): Promise<MatchDisputeRecord[]> {
+    if (!this.db) {
       return [];
     }
 
-    return this.prisma.matchDispute.findMany({
+    return this.db.matchDispute.findMany({
       where: status ? { status } : undefined,
       orderBy: { createdAt: 'desc' },
       include: {
@@ -199,12 +337,12 @@ export class DisputeService {
   /**
    * Retrieves a dispute by ID with full snapshot time-travel details.
    */
-  async getDisputeById(disputeId: string): Promise<any> {
-    if (!this.prisma) {
+  async getDisputeById(disputeId: string): Promise<MatchDisputeRecord | null> {
+    if (!this.db) {
       return null;
     }
 
-    const dispute = await this.prisma.matchDispute.findUnique({
+    const dispute = await this.db.matchDispute.findUnique({
       where: { id: disputeId },
       include: {
         snapshots: true,
@@ -223,7 +361,7 @@ export class DisputeService {
    * Enables moderators to scrub frame-by-frame through the match state timeline.
    */
   async getTimeTravelSnapshot(disputeId: string): Promise<TimeTravelSnapshot> {
-    if (!this.prisma) {
+    if (!this.db) {
       return {
         disputeId,
         battleId: 'mock-battle',
@@ -233,7 +371,7 @@ export class DisputeService {
       };
     }
 
-    const snapshot = await this.prisma.disputeSnapshot.findFirst({
+    const snapshot = await this.db.disputeSnapshot.findFirst({
       where: { disputeId },
       orderBy: { capturedAt: 'desc' },
     });
@@ -244,13 +382,15 @@ export class DisputeService {
       );
     }
 
-    const rawFrames = (snapshot.keystrokeTimeline as any[]) || [];
+    const rawFrames = Array.isArray(snapshot.keystrokeTimeline)
+      ? (snapshot.keystrokeTimeline as Array<Partial<TimeTravelFrame>>)
+      : [];
     const frames: TimeTravelFrame[] = rawFrames.map((f, idx) => ({
       frameIndex: f.frameIndex ?? idx,
-      timestamp: f.timestamp,
+      timestamp: f.timestamp ?? new Date(0).toISOString(),
       relativeOffsetMs: f.relativeOffsetMs ?? 0,
-      playerId: f.playerId,
-      delta: f.delta,
+      playerId: f.playerId ?? 'unknown',
+      delta: f.delta ?? '',
       cursorPosition: f.cursorPosition,
     }));
 
@@ -275,14 +415,24 @@ export class DisputeService {
    * - BAN_CHEATER: Flags accused user as banned/suspended
    * - DISMISS_WITH_PENALTY: Rejects frivolous dispute and applies rating penalty
    */
-  async resolveDispute(dto: ResolveDisputeDto): Promise<any> {
+  async resolveDispute(
+    dto: ResolveDisputeDto,
+  ): Promise<MatchDisputeRecord | DisputeResolutionFallback> {
     const { disputeId, adminId, verdict, adminNotes } = dto;
 
-    if (!this.prisma) {
-      return { success: true, disputeId, verdict };
+    if (!this.db) {
+      const fallbackStatus: DisputeStatus =
+        verdict === 'DISMISS_WITH_PENALTY' ? 'DISMISSED' : 'RESOLVED';
+      return {
+        success: true,
+        disputeId,
+        status: fallbackStatus,
+        verdict,
+        adminVerdict: verdict,
+      };
     }
 
-    const dispute = await this.prisma.matchDispute.findUnique({
+    const dispute = await this.db.matchDispute.findUnique({
       where: { id: disputeId },
     });
 
@@ -291,86 +441,94 @@ export class DisputeService {
     }
 
     if (dispute.status === 'RESOLVED' || dispute.status === 'DISMISSED') {
-      throw new BadRequestException(`Dispute '${disputeId}' is already resolved`);
+      throw new BadRequestException(
+        `Dispute '${disputeId}' is already resolved`,
+      );
     }
 
-    const battle = await this.prisma.battle.findUnique({
+    const battle = await this.db.battle.findUnique({
       where: { id: dispute.battleId },
     });
 
     // Execute atomic resolution within transaction
-    const resolvedDispute = await this.prisma.$transaction(async (tx) => {
-      // 1. Process specific verdict actions
-      if (verdict === 'NULLIFY_MATCH' && battle) {
-        // Reset battle winner and restore status
-        await tx.battle.update({
-          where: { id: battle.id },
-          data: {
-            winnerId: null,
-            cancellationReason: `Dispute ${disputeId} adjudicated: Match Nullified`,
-          },
-        });
+    const resolvedDispute = await this.db.$transaction(
+      async (tx: DisputeTxAdapter) => {
+        // 1. Process specific verdict actions
+        if (verdict === 'NULLIFY_MATCH' && battle) {
+          // Reset battle winner and restore status
+          await tx.battle.update({
+            where: { id: battle.id },
+            data: {
+              winnerId: null,
+              cancellationReason: `Dispute ${disputeId} adjudicated: Match Nullified`,
+            },
+          });
 
-        // Restore Elo ratings if ratings exist
-        await tx.battleRating.updateMany({
-          where: {
-            userId: { in: [dispute.filerId, dispute.accusedId || ''] },
-          },
-          data: {
-            elo: 1200, // Revert to baseline or restore previous rating
-          },
-        });
-      } else if (verdict === 'AWARD_WIN_TO_VICTIM' && battle) {
-        await tx.battle.update({
-          where: { id: battle.id },
-          data: {
-            winnerId: dispute.filerId,
-            cancellationReason: `Dispute ${disputeId} adjudicated: Win awarded to victim`,
-          },
-        });
-
-        // Award Elo to victim (+25), deduct from accused (-25)
-        await tx.battleRating.updateMany({
-          where: { userId: dispute.filerId },
-          data: { elo: { increment: 25 } },
-        });
-
-        if (dispute.accusedId) {
+          // Restore Elo ratings if ratings exist
           await tx.battleRating.updateMany({
-            where: { userId: dispute.accusedId },
-            data: { elo: { decrement: 25 } },
+            where: {
+              userId: { in: [dispute.filerId, dispute.accusedId || ''] },
+            },
+            data: {
+              elo: 1200, // Revert to baseline or restore previous rating
+            },
+          });
+        } else if (verdict === 'AWARD_WIN_TO_VICTIM' && battle) {
+          await tx.battle.update({
+            where: { id: battle.id },
+            data: {
+              winnerId: dispute.filerId,
+              cancellationReason: `Dispute ${disputeId} adjudicated: Win awarded to victim`,
+            },
+          });
+
+          // Award Elo to victim (+25), deduct from accused (-25)
+          await tx.battleRating.updateMany({
+            where: { userId: dispute.filerId },
+            data: { elo: { increment: 25 } },
+          });
+
+          if (dispute.accusedId) {
+            await tx.battleRating.updateMany({
+              where: { userId: dispute.accusedId },
+              data: { elo: { decrement: 25 } },
+            });
+          }
+        } else if (verdict === 'BAN_CHEATER' && dispute.accusedId) {
+          await tx.user.update({
+            where: { id: dispute.accusedId },
+            data: {
+              isOnline: false,
+              settings: {
+                banned: true,
+                banReason: `Banned via dispute ${disputeId}`,
+              },
+            },
+          });
+        } else if (verdict === 'DISMISS_WITH_PENALTY') {
+          // Penalty on frivolous filer (-15 Elo)
+          await tx.battleRating.updateMany({
+            where: { userId: dispute.filerId },
+            data: { elo: { decrement: 15 } },
           });
         }
-      } else if (verdict === 'BAN_CHEATER' && dispute.accusedId) {
-        await tx.user.update({
-          where: { id: dispute.accusedId },
+
+        // 2. Update MatchDispute status
+        const updated = await tx.matchDispute.update({
+          where: { id: disputeId },
           data: {
-            isOnline: false,
-            settings: { banned: true, banReason: `Banned via dispute ${disputeId}` },
+            status:
+              verdict === 'DISMISS_WITH_PENALTY' ? 'DISMISSED' : 'RESOLVED',
+            adminVerdict: verdict,
+            adminNotes: adminNotes || null,
+            resolvedById: adminId,
+            resolvedAt: new Date(),
           },
         });
-      } else if (verdict === 'DISMISS_WITH_PENALTY') {
-        // Penalty on frivolous filer (-15 Elo)
-        await tx.battleRating.updateMany({
-          where: { userId: dispute.filerId },
-          data: { elo: { decrement: 15 } },
-        });
-      }
 
-      // 2. Update MatchDispute status
-      const updated = await tx.matchDispute.update({
-        where: { id: disputeId },
-        data: {
-          status: verdict === 'DISMISS_WITH_PENALTY' ? 'DISMISSED' : 'RESOLVED',
-          adminVerdict: verdict,
-          adminNotes: adminNotes || null,
-          resolvedById: adminId,
-          resolvedAt: new Date(),
-        },
-      });
-
-      return updated;
-    });
+        return updated;
+      },
+    );
 
     this.logger.log(
       `Dispute '${disputeId}' resolved by admin '${adminId}' with verdict '${verdict}'`,
