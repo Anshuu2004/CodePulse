@@ -17,6 +17,7 @@ import { BattlesModule } from './modules/battles/battles.module';
 import { LeaderboardsModule } from './modules/leaderboards/leaderboards.module';
 import { FriendsModule } from './modules/friends/friends.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { BountiesModule } from './modules/bounties/bounties.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { SearchModule } from './modules/search/search.module';
 import { AdminModule } from './modules/admin/admin.module';
@@ -127,6 +128,7 @@ import { VaultModule } from './common/vault/vault.module';
     AnalyticsModule,
     CompareModule,
     ChallengesModule,
+    BountiesModule,
     XpModule,
     LevelsModule,
     BadgesModule,
