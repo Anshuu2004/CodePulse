@@ -1,5 +1,7 @@
 import { ProjectionOptimizationResult } from '../../types/db';
 
+const SELECT_STAR_REGEX = /select\s+\*\s+from/i;
+
 export class QueryProjectionOptimizerService {
   constructor(private readonly heavyColumns: string[] = ['raw_trace', 'ast_tree', 'telemetry_blob', 'submission_code']) {}
 
@@ -10,7 +12,7 @@ export class QueryProjectionOptimizerService {
     const strippedColumns: string[] = [];
 
     // If query uses SELECT *, replace with requested fields or exclude heavy columns
-    if (/selects+*s+from/i.test(sqlQuery)) {
+    if (SELECT_STAR_REGEX.test(sqlQuery)) {
       let fieldsToProject: string[];
       if (requestedFields.length > 0) {
         fieldsToProject = requestedFields;
@@ -25,7 +27,10 @@ export class QueryProjectionOptimizerService {
         fieldsToProject = ['id', 'created_at', 'updated_at', 'status'];
       }
 
-      const projectedSql = sqlQuery.replace(/selects+*s+from/i, `SELECT ${fieldsToProject.map(f => `"${f}"`).join(', ')} FROM`);
+      const projectedSql = sqlQuery.replace(
+        SELECT_STAR_REGEX,
+        `SELECT ${fieldsToProject.map(f => `"${f}"`).join(', ')} FROM`
+      );
       const estimatedPayloadSavingsPercent = strippedColumns.length > 0 ? 80 : 0;
 
       return {
