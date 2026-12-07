@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Clock, Compass, ShieldCheck } from "lucide-react";
 
@@ -31,17 +31,25 @@ export const SessionInactivityWarningDialog: React.FC<
   onSessionExpired,
 }) => {
   const [secondsLeft, setSecondsLeft] = useState<number>(remainingSeconds);
-  const [expiredNotified, setExpiredNotified] = useState<boolean>(false);
+  const [prevRemainingSeconds, setPrevRemainingSeconds] =
+    useState<number>(remainingSeconds);
+  const [cycleId, setCycleId] = useState<number>(0);
+  const notifiedCycleRef = useRef<number>(-1);
 
-  useEffect(() => {
+  if (prevRemainingSeconds !== remainingSeconds) {
+    setPrevRemainingSeconds(remainingSeconds);
     setSecondsLeft(remainingSeconds);
-    setExpiredNotified(false);
-  }, [remainingSeconds]);
+    setCycleId((c) => c + 1);
+  }
 
   useEffect(() => {
-    if (!isAuthenticated || secondsLeft <= 0) {
-      if (isAuthenticated && secondsLeft <= 0 && !expiredNotified) {
-        setExpiredNotified(true);
+    if (!isAuthenticated) {
+      return;
+    }
+
+    if (secondsLeft <= 0) {
+      if (notifiedCycleRef.current !== cycleId) {
+        notifiedCycleRef.current = cycleId;
         onSessionExpired?.();
       }
       return;
@@ -58,11 +66,11 @@ export const SessionInactivityWarningDialog: React.FC<
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [expiredNotified, isAuthenticated, onSessionExpired, secondsLeft]);
+  }, [cycleId, isAuthenticated, onSessionExpired, secondsLeft]);
 
   const handleStayLoggedIn = useCallback(() => {
     setSecondsLeft(FIVE_MINUTES_IN_SECONDS);
-    setExpiredNotified(false);
+    setCycleId((c) => c + 1);
     onStayLoggedIn?.();
   }, [onStayLoggedIn]);
 

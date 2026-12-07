@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Camera, Eye, Zap, Flame, Sliders } from 'lucide-react';
 import { evaluateDirectorFocus, DirectorTelemetry } from '@/lib/director-ai';
 
@@ -34,14 +34,12 @@ export const StudioDirector: React.FC<StudioDirectorProps> = ({
   ],
   className = '',
 }) => {
-  const [players, setPlayers] = useState<DirectorTelemetry[]>(initialPlayers);
+  const players = initialPlayers;
   const [manualOverride, setManualOverride] = useState<string | undefined>(undefined);
-  const [decision, setDecision] = useState(() => evaluateDirectorFocus(initialPlayers));
-
-  useEffect(() => {
-    const res = evaluateDirectorFocus(players, manualOverride);
-    setDecision(res);
-  }, [players, manualOverride]);
+  const decision = useMemo(
+    () => evaluateDirectorFocus(players, manualOverride),
+    [players, manualOverride],
+  );
 
   return (
     <div
