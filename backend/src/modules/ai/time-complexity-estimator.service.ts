@@ -6,7 +6,11 @@ export class TimeComplexityEstimator {
     const whileMatches = (code.match(/while\s*\(/g) || []).length;
     const totalLoops = forMatches + whileMatches;
     const funcMatch = code.match(/function\s+([a-zA-Z0-9_]+)\s*\(/);
-    const hasRecursion = Boolean(funcMatch && code.slice(funcMatch.index + funcMatch[0].length).includes(funcMatch[1] + '('));
+    const hasRecursion = Boolean(
+      funcMatch &&
+      funcMatch.index !== undefined &&
+      code.slice(funcMatch.index + funcMatch[0].length).includes(funcMatch[1] + '('),
+    );
 
     let maxNestingDepth = 0;
     let currentDepth = 0;
