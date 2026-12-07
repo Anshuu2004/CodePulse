@@ -58,6 +58,11 @@ describe("HeadToHeadCard with Interactive Win-Rate Bar", () => {
     expect(screen.getByText("TypeScript")).toBeDefined();
     expect(screen.getByTestId("win-rate-bar-container")).toBeInTheDocument();
     expect(screen.getByTestId("win-advantage-badge")).toHaveTextContent("Leader: @Alice");
+
+    const meter = screen.getByRole("meter", { name: "Win rate distribution" });
+    expect(meter).toHaveAttribute("aria-valuenow", "67");
+    expect(meter).toHaveAttribute("aria-valuemin", "0");
+    expect(meter).toHaveAttribute("aria-valuemax", "100");
   });
 
   it("distinguishes unavailable history from no matches", () => {

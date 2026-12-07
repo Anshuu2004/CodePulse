@@ -161,6 +161,10 @@ export function HeadToHeadCard({
                     className="h-3 w-full rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden flex p-0.5 border border-white/5"
                     role="meter"
                     aria-label="Win rate distribution"
+                    aria-valuenow={winRates.u1Percent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuetext={`${first.username} ${winRates.u1Percent}%, ${second.username} ${winRates.u2Percent}%`}
                   >
                     <div
                       data-testid="win-rate-slice-u1"
