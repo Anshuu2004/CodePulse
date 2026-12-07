@@ -59,12 +59,52 @@ export interface ASTNode {
   hasError: boolean;
 }
 
+const COMMON_KEYWORDS = new Set([
+  'if', 'else', 'for', 'while', 'return', 'break', 'continue', 'switch', 'case', 'default',
+]);
+
+const LANGUAGE_KEYWORDS: Record<SupportedLanguage, Set<string>> = {
+  go: new Set(['func', 'package', 'import', 'var', 'const', 'type', 'struct', 'interface', 'defer', 'go', 'chan', 'map', 'range']),
+  typescript: new Set(['function', 'const', 'let', 'var', 'class', 'interface', 'type', 'enum', 'export', 'import', 'from', 'async', 'await']),
+  javascript: new Set(['function', 'const', 'let', 'var', 'class', 'export', 'import', 'from', 'async', 'await']),
+  python: new Set(['def', 'class', 'import', 'from', 'as', 'lambda', 'with', 'yield', 'pass', 'raise', 'try', 'except', 'finally', 'elif']),
+  cpp: new Set(['template', 'typename', 'class', 'struct', 'namespace', 'auto', 'constexpr', 'virtual', 'override', 'public', 'private', 'protected']),
+  rust: new Set(['fn', 'let', 'mut', 'pub', 'struct', 'enum', 'impl', 'trait', 'mod', 'use', 'match', 'where', 'async', 'await']),
+};
+
+const FUNCTION_DECL_KEYWORDS = new Set(['func', 'function', 'def', 'fn']);
+
+function isIdentStart(code: number): boolean {
+  return (
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 // _
+  );
+}
+
+function isIdentChar(code: number): boolean {
+  return (
+    isIdentStart(code) ||
+    (code >= 48 && code <= 57) // 0-9
+  );
+}
+
+function isRustLifetimeChar(code: number): boolean {
+  return (
+    (code >= 97 && code <= 122) || // a-z
+    code === 95 || // _
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) // A-Z
+  );
+}
+
 /**
  * High-performance incremental Tree-Sitter AST parser engine
  */
 export class TreeSitterWasmEngine {
   private lastParsedCode = '';
   private lastLanguage: SupportedLanguage = 'go';
+  private cachedAstRoot: ASTNode | null = null;
   private cachedTokens: SemanticToken[] = [];
   private cachedDiagnostics: SyntaxDiagnostic[] = [];
 
@@ -75,16 +115,33 @@ export class TreeSitterWasmEngine {
   parse(code: string, language: SupportedLanguage = 'go'): TreeSitterParseResult {
     const startTime = performance.now();
     const lines = code.split('\n');
+
+    if (
+      this.cachedAstRoot &&
+      code === this.lastParsedCode &&
+      language === this.lastLanguage
+    ) {
+      return {
+        language,
+        astRoot: this.cachedAstRoot,
+        semanticTokens: this.cachedTokens,
+        diagnostics: this.cachedDiagnostics,
+        parseTimeMs: Number((performance.now() - startTime).toFixed(2)),
+        lineCount: lines.length,
+      };
+    }
+
     const diagnostics: SyntaxDiagnostic[] = [];
     const tokens: SemanticToken[] = [];
 
     // Build hierarchical AST
-    const astRoot = this.buildAstAndExtractTokens(code, lines, language, tokens, diagnostics);
+    const astRoot = this.buildAstAndExtractTokens(lines, language, tokens, diagnostics);
 
     const parseTimeMs = Number((performance.now() - startTime).toFixed(2));
 
     this.lastParsedCode = code;
     this.lastLanguage = language;
+    this.cachedAstRoot = astRoot;
     this.cachedTokens = tokens;
     this.cachedDiagnostics = diagnostics;
 
@@ -99,41 +156,64 @@ export class TreeSitterWasmEngine {
   }
 
   private buildAstAndExtractTokens(
-    code: string,
     lines: string[],
     language: SupportedLanguage,
     tokens: SemanticToken[],
     diagnostics: SyntaxDiagnostic[],
   ): ASTNode {
+    const rootChildren: ASTNode[] = [];
+    const lastLine = lines[lines.length - 1];
     const root: ASTNode = {
       type: 'source_file',
       startPosition: { row: 0, column: 0 },
-      endPosition: { row: Math.max(0, lines.length - 1), column: lines[lines.length - 1]?.length || 0 },
-      children: [],
+      endPosition: { row: Math.max(0, lines.length - 1), column: lastLine ? lastLine.length : 0 },
+      children: rootChildren,
       isNamed: true,
       hasError: false,
     };
 
-    // Structural syntax validation rules
-    const parenStack: Array<{ char: string; line: number; col: number }> = [];
-    const braceStack: Array<{ char: string; line: number; col: number }> = [];
-    const bracketStack: Array<{ char: string; line: number; col: number }> = [];
+    const langSet = LANGUAGE_KEYWORDS[language];
+
+    // Structural syntax validation stacks (flat arrays avoid object literal alloc per delimiter)
+    const parenLines: number[] = [];
+    const parenCols: number[] = [];
+    const braceLines: number[] = [];
+    const braceCols: number[] = [];
+    const bracketLines: number[] = [];
+    const bracketCols: number[] = [];
 
     for (let row = 0; row < lines.length; row++) {
       const line = lines[row];
+      const len = line.length;
+      const lineNum = row + 1;
       let col = 0;
 
-      while (col < line.length) {
-        const char = line[col];
+      while (col < len) {
+        const charCode = line.charCodeAt(col);
 
-        // Track delimiters
-        if (char === '(') parenStack.push({ char, line: row + 1, col: col + 1 });
-        else if (char === '{') braceStack.push({ char, line: row + 1, col: col + 1 });
-        else if (char === '[') bracketStack.push({ char, line: row + 1, col: col + 1 });
-        else if (char === ')') {
-          if (parenStack.length === 0) {
+        // Delimiters: '('=40, ')'=41, '['=91, ']'=93, '{'=123, '}'=125
+        if (charCode === 40) {
+          parenLines.push(lineNum);
+          parenCols.push(col + 1);
+          col++;
+          continue;
+        }
+        if (charCode === 123) {
+          braceLines.push(lineNum);
+          braceCols.push(col + 1);
+          col++;
+          continue;
+        }
+        if (charCode === 91) {
+          bracketLines.push(lineNum);
+          bracketCols.push(col + 1);
+          col++;
+          continue;
+        }
+        if (charCode === 41) {
+          if (parenLines.length === 0) {
             diagnostics.push({
-              line: row + 1,
+              line: lineNum,
               column: col + 1,
               length: 1,
               message: "SyntaxError: Unexpected closing parenthesis ')'",
@@ -141,12 +221,16 @@ export class TreeSitterWasmEngine {
               ruleId: 'tree-sitter/unmatched-paren',
             });
           } else {
-            parenStack.pop();
+            parenLines.pop();
+            parenCols.pop();
           }
-        } else if (char === '}') {
-          if (braceStack.length === 0) {
+          col++;
+          continue;
+        }
+        if (charCode === 125) {
+          if (braceLines.length === 0) {
             diagnostics.push({
-              line: row + 1,
+              line: lineNum,
               column: col + 1,
               length: 1,
               message: "SyntaxError: Unexpected closing brace '}'",
@@ -154,12 +238,16 @@ export class TreeSitterWasmEngine {
               ruleId: 'tree-sitter/unmatched-brace',
             });
           } else {
-            braceStack.pop();
+            braceLines.pop();
+            braceCols.pop();
           }
-        } else if (char === ']') {
-          if (bracketStack.length === 0) {
+          col++;
+          continue;
+        }
+        if (charCode === 93) {
+          if (bracketLines.length === 0) {
             diagnostics.push({
-              line: row + 1,
+              line: lineNum,
               column: col + 1,
               length: 1,
               message: "SyntaxError: Unexpected closing bracket ']'",
@@ -167,76 +255,99 @@ export class TreeSitterWasmEngine {
               ruleId: 'tree-sitter/unmatched-bracket',
             });
           } else {
-            bracketStack.pop();
+            bracketLines.pop();
+            bracketCols.pop();
           }
+          col++;
+          continue;
         }
 
-        // Language-specific patterns
-        // Python decorators: @decorator
-        if (language === 'python' && char === '@' && col === 0) {
-          const match = line.slice(col).match(/^@([a-zA-Z_]\w*)/);
-          if (match) {
-            tokens.push({
-              line: row + 1,
-              startChar: col + 1,
-              length: match[0].length,
-              tokenType: 'decorator',
-              tokenModifiers: ['definition'],
-            });
-            col += match[0].length;
-            continue;
+        // Python decorator: '@' = 64 at col === 0
+        if (charCode === 64 && col === 0 && language === 'python' && len > 1 && isIdentStart(line.charCodeAt(1))) {
+          let end = 2;
+          while (end < len && isIdentChar(line.charCodeAt(end))) {
+            end++;
           }
+          tokens.push({
+            line: lineNum,
+            startChar: 1,
+            length: end,
+            tokenType: 'decorator',
+            tokenModifiers: ['definition'],
+          });
+          col = end;
+          continue;
         }
 
-        // Rust lifetimes: 'a
-        if (language === 'rust' && char === "'" && col + 1 < line.length && /[a-z]/.test(line[col + 1])) {
-          const match = line.slice(col).match(/^'[a-z_]\w*/);
-          if (match) {
+        // Rust lifetime: '\'' = 39 followed by [a-z_]
+        if (charCode === 39 && language === 'rust' && col + 1 < len) {
+          const next = line.charCodeAt(col + 1);
+          if ((next >= 97 && next <= 122) || next === 95) {
+            let end = col + 2;
+            while (end < len && isRustLifetimeChar(line.charCodeAt(end))) {
+              end++;
+            }
             tokens.push({
-              line: row + 1,
+              line: lineNum,
               startChar: col + 1,
-              length: match[0].length,
+              length: end - col,
               tokenType: 'lifetime',
               tokenModifiers: ['declaration'],
             });
-            col += match[0].length;
+            col = end;
             continue;
           }
         }
 
         // Words / Identifiers / Keywords
-        if (/[a-zA-Z_]/.test(char)) {
-          const wordMatch = line.slice(col).match(/^[a-zA-Z_]\w*/);
-          if (wordMatch) {
-            const word = wordMatch[0];
-            const tokenType = this.classifyWordToken(word, language);
-            if (tokenType) {
-              tokens.push({
-                line: row + 1,
-                startChar: col + 1,
-                length: word.length,
-                tokenType,
-                tokenModifiers: [],
+        if (isIdentStart(charCode)) {
+          let end = col + 1;
+          while (end < len && isIdentChar(line.charCodeAt(end))) {
+            end++;
+          }
+          const word = line.slice(col, end);
+          let tokenType: SemanticTokenType | null = null;
+          if (COMMON_KEYWORDS.has(word) || (langSet !== undefined && langSet.has(word))) {
+            tokenType = 'keyword';
+          } else if (charCode >= 65 && charCode <= 90) {
+            tokenType = 'type';
+          }
+
+          if (tokenType !== null) {
+            tokens.push({
+              line: lineNum,
+              startChar: col + 1,
+              length: end - col,
+              tokenType,
+              tokenModifiers: [],
+            });
+          }
+
+          if (FUNCTION_DECL_KEYWORDS.has(word)) {
+            let nameStart = end;
+            while (
+              nameStart < len &&
+              (line.charCodeAt(nameStart) === 32 || line.charCodeAt(nameStart) === 9)
+            ) {
+              nameStart++;
+            }
+            if (nameStart < len && isIdentStart(line.charCodeAt(nameStart))) {
+              let nameEnd = nameStart + 1;
+              while (nameEnd < len && isIdentChar(line.charCodeAt(nameEnd))) {
+                nameEnd++;
+              }
+              rootChildren.push({
+                type: 'function_declaration',
+                startPosition: { row, column: col },
+                endPosition: { row, column: col + word.length + (nameEnd - nameStart) },
+                isNamed: true,
+                hasError: false,
               });
             }
-
-            // Check function declarations to create AST children
-            if (word === 'func' || word === 'function' || word === 'def' || word === 'fn') {
-              const afterMatch = line.slice(col + word.length).trim().match(/^([a-zA-Z_]\w*)/);
-              if (afterMatch) {
-                root.children?.push({
-                  type: 'function_declaration',
-                  startPosition: { row, column: col },
-                  endPosition: { row, column: col + word.length + afterMatch[0].length },
-                  isNamed: true,
-                  hasError: false,
-                });
-              }
-            }
-
-            col += word.length;
-            continue;
           }
+
+          col = end;
+          continue;
         }
 
         col++;
@@ -244,10 +355,10 @@ export class TreeSitterWasmEngine {
     }
 
     // Check unclosed delimiters
-    for (const openParen of parenStack) {
+    for (let i = 0; i < parenLines.length; i++) {
       diagnostics.push({
-        line: openParen.line,
-        column: openParen.col,
+        line: parenLines[i],
+        column: parenCols[i],
         length: 1,
         message: "SyntaxError: Unclosed parenthesis '('",
         severity: 'error',
@@ -256,10 +367,10 @@ export class TreeSitterWasmEngine {
       root.hasError = true;
     }
 
-    for (const openBrace of braceStack) {
+    for (let i = 0; i < braceLines.length; i++) {
       diagnostics.push({
-        line: openBrace.line,
-        column: openBrace.col,
+        line: braceLines[i],
+        column: braceCols[i],
         length: 1,
         message: "SyntaxError: Unclosed curly brace '{'",
         severity: 'error',
@@ -268,10 +379,10 @@ export class TreeSitterWasmEngine {
       root.hasError = true;
     }
 
-    for (const openBracket of bracketStack) {
+    for (let i = 0; i < bracketLines.length; i++) {
       diagnostics.push({
-        line: openBracket.line,
-        column: openBracket.col,
+        line: bracketLines[i],
+        column: bracketCols[i],
         length: 1,
         message: "SyntaxError: Unclosed square bracket '['",
         severity: 'error',
@@ -281,31 +392,6 @@ export class TreeSitterWasmEngine {
     }
 
     return root;
-  }
-
-  private classifyWordToken(word: string, language: SupportedLanguage): SemanticTokenType | null {
-    const commonKeywords = new Set([
-      'if', 'else', 'for', 'while', 'return', 'break', 'continue', 'switch', 'case', 'default',
-    ]);
-
-    const languageKeywords: Record<SupportedLanguage, Set<string>> = {
-      go: new Set(['func', 'package', 'import', 'var', 'const', 'type', 'struct', 'interface', 'defer', 'go', 'chan', 'map', 'range']),
-      typescript: new Set(['function', 'const', 'let', 'var', 'class', 'interface', 'type', 'enum', 'export', 'import', 'from', 'async', 'await']),
-      javascript: new Set(['function', 'const', 'let', 'var', 'class', 'export', 'import', 'from', 'async', 'await']),
-      python: new Set(['def', 'class', 'import', 'from', 'as', 'lambda', 'with', 'yield', 'pass', 'raise', 'try', 'except', 'finally', 'elif']),
-      cpp: new Set(['template', 'typename', 'class', 'struct', 'namespace', 'auto', 'constexpr', 'virtual', 'override', 'public', 'private', 'protected']),
-      rust: new Set(['fn', 'let', 'mut', 'pub', 'struct', 'enum', 'impl', 'trait', 'mod', 'use', 'match', 'where', 'async', 'await']),
-    };
-
-    if (commonKeywords.has(word) || languageKeywords[language]?.has(word)) {
-      return 'keyword';
-    }
-
-    if (/^[A-Z][a-zA-Z0-9_]*$/.test(word)) {
-      return 'type';
-    }
-
-    return null;
   }
 }
 
