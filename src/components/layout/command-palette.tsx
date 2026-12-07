@@ -201,7 +201,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
   // Active Repositories for the user (falling back to mock repositories)
   const repositories: Repository[] = useMemo(() => {
-    const userRepos = (currentUser as any)?.repositories;
+    const userRepos = currentUser?.repositories;
     if (Array.isArray(userRepos) && userRepos.length > 0) {
       return userRepos;
     }
