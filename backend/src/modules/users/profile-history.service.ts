@@ -2,12 +2,25 @@ import {
   Injectable,
   Logger,
   Optional,
-  NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { Tier, type DeveloperProfileHistory } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RecordProfileMutationDto } from './dto/profile-history.dto';
+import { RecordProfileMutationDto, Tier } from './dto/profile-history.dto';
+
+export interface DeveloperProfileHistoryRecord {
+  id: string;
+  userId: string;
+  eloRating: number;
+  tier: Tier;
+  topLanguages: string[];
+  bio: string | null;
+  level: number;
+  xp: number;
+  validFrom: Date;
+  validTo: Date;
+  recordedAt: Date;
+  supersededAt: Date | null;
+}
 
 export interface BiTemporalDeveloperSnapshot {
   id: string;
@@ -26,6 +39,45 @@ export interface BiTemporalDeveloperSnapshot {
   isCurrent: boolean;
 }
 
+interface ProfileHistoryTxAdapter {
+  developerProfileHistory: {
+    updateMany(args: {
+      where: {
+        userId: string;
+        supersededAt: null;
+        validTo: { gt: Date };
+        validFrom: { lt: Date };
+      };
+      data: { validTo: Date };
+    }): Promise<{ count: number }>;
+    create(args: {
+      data: Omit<DeveloperProfileHistoryRecord, 'id'>;
+    }): Promise<DeveloperProfileHistoryRecord>;
+  };
+}
+
+interface ProfileHistoryPrismaAdapter {
+  developerProfileHistory?: ProfileHistoryTxAdapter['developerProfileHistory'] & {
+    findFirst(args: {
+      where: Record<string, unknown>;
+      orderBy: { recordedAt: 'desc' };
+    }): Promise<DeveloperProfileHistoryRecord | null>;
+    findMany(args: {
+      where: Record<string, unknown>;
+      orderBy:
+        { validFrom: 'asc' } | Array<{ validFrom?: 'asc'; recordedAt?: 'asc' }>;
+    }): Promise<DeveloperProfileHistoryRecord[]>;
+  };
+  user?: {
+    findUnique(args: {
+      where: { id?: string; username?: string };
+      select: { id: boolean };
+    }): Promise<{ id: string } | null>;
+  };
+  $transaction<T>(fn: (tx: ProfileHistoryTxAdapter) => Promise<T>): Promise<T>;
+  $executeRawUnsafe(query: string): Promise<unknown>;
+}
+
 @Injectable()
 export class ProfileHistoryService {
   private readonly logger = new Logger(ProfileHistoryService.name);
@@ -34,9 +86,16 @@ export class ProfileHistoryService {
   public static readonly FAR_FUTURE = new Date('9999-12-31T23:59:59.999Z');
 
   // Fast in-memory temporal store (used in tests or as L1 temporal cache)
-  private readonly memoryStore = new Map<string, DeveloperProfileHistory[]>();
+  private readonly memoryStore = new Map<
+    string,
+    DeveloperProfileHistoryRecord[]
+  >();
 
   constructor(@Optional() private readonly prisma?: PrismaService) {}
+
+  private get db(): ProfileHistoryPrismaAdapter | undefined {
+    return this.prisma as unknown as ProfileHistoryPrismaAdapter | undefined;
+  }
 
   /**
    * Resets in-memory storage (useful for test isolation).
@@ -53,14 +112,20 @@ export class ProfileHistoryService {
     dto: RecordProfileMutationDto,
   ): Promise<BiTemporalDeveloperSnapshot> {
     if (!dto.userId) {
-      throw new BadRequestException('userId is required to record profile mutation.');
+      throw new BadRequestException(
+        'userId is required to record profile mutation.',
+      );
     }
 
     const validFrom = dto.validFrom ? new Date(dto.validFrom) : new Date();
-    const validTo = dto.validTo ? new Date(dto.validTo) : ProfileHistoryService.FAR_FUTURE;
+    const validTo = dto.validTo
+      ? new Date(dto.validTo)
+      : ProfileHistoryService.FAR_FUTURE;
 
     if (isNaN(validFrom.getTime()) || isNaN(validTo.getTime())) {
-      throw new BadRequestException('Invalid date provided for temporal validity.');
+      throw new BadRequestException(
+        'Invalid date provided for temporal validity.',
+      );
     }
 
     if (validFrom >= validTo) {
@@ -72,7 +137,7 @@ export class ProfileHistoryService {
     const recordedAt = dto.recordedAt ? new Date(dto.recordedAt) : new Date();
 
     // Check for overlapping intervals across active (non-superseded) slices
-    await this.validateNonOverlapping(dto.userId, validFrom, validTo);
+    this.validateNonOverlapping(dto.userId, validFrom, validTo);
 
     const eloRating = dto.eloRating ?? 1200.0;
     const tier = dto.tier ?? Tier.BRONZE;
@@ -81,47 +146,53 @@ export class ProfileHistoryService {
     const level = dto.level ?? 1;
     const xp = dto.xp ?? 0;
 
-    let createdRecord: DeveloperProfileHistory;
+    let createdRecord: DeveloperProfileHistoryRecord;
 
-    if (this.prisma?.developerProfileHistory) {
-      createdRecord = await this.prisma.$transaction(async (tx) => {
-        // 1. Close existing active temporal slice(s) that overlap with this new validity point
-        await tx.developerProfileHistory.updateMany({
-          where: {
-            userId: dto.userId,
-            supersededAt: null,
-            validTo: { gt: validFrom },
-            validFrom: { lt: validFrom },
-          },
-          data: {
-            validTo: validFrom,
-          },
-        });
+    if (this.db?.developerProfileHistory) {
+      createdRecord = await this.db.$transaction(
+        async (tx: ProfileHistoryTxAdapter) => {
+          // 1. Close existing active temporal slice(s) that overlap with this new validity point
+          await tx.developerProfileHistory.updateMany({
+            where: {
+              userId: dto.userId,
+              supersededAt: null,
+              validTo: { gt: validFrom },
+              validFrom: { lt: validFrom },
+            },
+            data: {
+              validTo: validFrom,
+            },
+          });
 
-        // 2. Insert new bi-temporal slice
-        return tx.developerProfileHistory.create({
-          data: {
-            userId: dto.userId,
-            eloRating,
-            tier,
-            topLanguages,
-            bio,
-            level,
-            xp,
-            validFrom,
-            validTo,
-            recordedAt,
-            supersededAt: null,
-          },
-        });
-      });
+          // 2. Insert new bi-temporal slice
+          return tx.developerProfileHistory.create({
+            data: {
+              userId: dto.userId,
+              eloRating,
+              tier,
+              topLanguages,
+              bio,
+              level,
+              xp,
+              validFrom,
+              validTo,
+              recordedAt,
+              supersededAt: null,
+            },
+          });
+        },
+      );
     } else {
       // In-memory fallback
       const userHistory = this.getUserHistoryStore(dto.userId);
 
       // Close previous active records
       for (const rec of userHistory) {
-        if (!rec.supersededAt && rec.validTo > validFrom && rec.validFrom < validFrom) {
+        if (
+          !rec.supersededAt &&
+          rec.validTo > validFrom &&
+          rec.validFrom < validFrom
+        ) {
           rec.validTo = validFrom;
         }
       }
@@ -159,16 +230,19 @@ export class ProfileHistoryService {
     targetTimestamp: Date | string,
   ): Promise<BiTemporalDeveloperSnapshot | null> {
     const userId = await this.resolveUserId(userIdOrUsername);
-    const targetDate = typeof targetTimestamp === 'string'
-      ? new Date(targetTimestamp)
-      : targetTimestamp;
+    const targetDate =
+      typeof targetTimestamp === 'string'
+        ? new Date(targetTimestamp)
+        : targetTimestamp;
 
     if (isNaN(targetDate.getTime())) {
-      throw new BadRequestException(`Invalid timestamp format: '${targetTimestamp}'`);
+      throw new BadRequestException(
+        `Invalid timestamp format: '${String(targetTimestamp)}'`,
+      );
     }
 
-    if (this.prisma?.developerProfileHistory) {
-      const record = await this.prisma.developerProfileHistory.findFirst({
+    if (this.db?.developerProfileHistory) {
+      const record = await this.db.developerProfileHistory.findFirst({
         where: {
           userId,
           validFrom: { lte: targetDate },
@@ -205,24 +279,27 @@ export class ProfileHistoryService {
     asOfSystemTime: Date | string,
   ): Promise<BiTemporalDeveloperSnapshot | null> {
     const userId = await this.resolveUserId(userIdOrUsername);
-    const vDate = typeof validTime === 'string' ? new Date(validTime) : validTime;
-    const sDate = typeof asOfSystemTime === 'string' ? new Date(asOfSystemTime) : asOfSystemTime;
+    const vDate =
+      typeof validTime === 'string' ? new Date(validTime) : validTime;
+    const sDate =
+      typeof asOfSystemTime === 'string'
+        ? new Date(asOfSystemTime)
+        : asOfSystemTime;
 
     if (isNaN(vDate.getTime()) || isNaN(sDate.getTime())) {
-      throw new BadRequestException('Invalid date provided for bi-temporal query.');
+      throw new BadRequestException(
+        'Invalid date provided for bi-temporal query.',
+      );
     }
 
-    if (this.prisma?.developerProfileHistory) {
-      const record = await this.prisma.developerProfileHistory.findFirst({
+    if (this.db?.developerProfileHistory) {
+      const record = await this.db.developerProfileHistory.findFirst({
         where: {
           userId,
           validFrom: { lte: vDate },
           validTo: { gt: vDate },
           recordedAt: { lte: sDate },
-          OR: [
-            { supersededAt: null },
-            { supersededAt: { gt: sDate } },
-          ],
+          OR: [{ supersededAt: null }, { supersededAt: { gt: sDate } }],
         },
         orderBy: { recordedAt: 'desc' },
       });
@@ -253,8 +330,8 @@ export class ProfileHistoryService {
   ): Promise<BiTemporalDeveloperSnapshot[]> {
     const userId = await this.resolveUserId(userIdOrUsername);
 
-    if (this.prisma?.developerProfileHistory) {
-      const records = await this.prisma.developerProfileHistory.findMany({
+    if (this.db?.developerProfileHistory) {
+      const records = await this.db.developerProfileHistory.findMany({
         where: {
           userId,
           supersededAt: null,
@@ -262,7 +339,9 @@ export class ProfileHistoryService {
         orderBy: { validFrom: 'asc' },
       });
 
-      return records.map((r) => this.mapToSnapshot(r));
+      return records.map((r: DeveloperProfileHistoryRecord) =>
+        this.mapToSnapshot(r),
+      );
     }
 
     const userHistory = this.getUserHistoryStore(userId);
@@ -280,12 +359,14 @@ export class ProfileHistoryService {
   ): Promise<BiTemporalDeveloperSnapshot[]> {
     const userId = await this.resolveUserId(userIdOrUsername);
 
-    if (this.prisma?.developerProfileHistory) {
-      const records = await this.prisma.developerProfileHistory.findMany({
+    if (this.db?.developerProfileHistory) {
+      const records = await this.db.developerProfileHistory.findMany({
         where: { userId },
         orderBy: [{ validFrom: 'asc' }, { recordedAt: 'asc' }],
       });
-      return records.map((r) => this.mapToSnapshot(r));
+      return records.map((r: DeveloperProfileHistoryRecord) =>
+        this.mapToSnapshot(r),
+      );
     }
 
     const userHistory = this.getUserHistoryStore(userId);
@@ -300,11 +381,13 @@ export class ProfileHistoryService {
    * Guarantees at the database engine level that no user can have overlapping valid intervals.
    */
   async ensureExclusionConstraint(): Promise<boolean> {
-    if (!this.prisma) return false;
+    if (!this.db) return false;
 
     try {
-      await this.prisma.$executeRawUnsafe(`CREATE EXTENSION IF NOT EXISTS btree_gist;`);
-      await this.prisma.$executeRawUnsafe(`
+      await this.db.$executeRawUnsafe(
+        `CREATE EXTENSION IF NOT EXISTS btree_gist;`,
+      );
+      await this.db.$executeRawUnsafe(`
         DO $$
         BEGIN
           IF NOT EXISTS (
@@ -319,10 +402,15 @@ export class ProfileHistoryService {
           END IF;
         END $$;
       `);
-      this.logger.log('PostgreSQL btree_gist temporal exclusion constraint verified.');
+      this.logger.log(
+        'PostgreSQL btree_gist temporal exclusion constraint verified.',
+      );
       return true;
-    } catch (err: any) {
-      this.logger.warn(`Temporal exclusion constraint setup skipped or non-PostgreSQL: ${err.message}`);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Temporal exclusion constraint setup skipped or non-PostgreSQL: ${message}`,
+      );
       return false;
     }
   }
@@ -330,19 +418,26 @@ export class ProfileHistoryService {
   /**
    * Validates non-overlapping temporal intervals before insertion.
    */
-  private async validateNonOverlapping(
+  private validateNonOverlapping(
     userId: string,
     newFrom: Date,
     newTo: Date,
-  ): Promise<void> {
+  ): void {
     const history = this.getUserHistoryStore(userId);
     for (const slice of history) {
       if (slice.supersededAt !== null) continue; // Ignore superseded slices
       // If intervals overlap: max(newFrom, slice.validFrom) < min(newTo, slice.validTo)
-      const overlapStart = new Date(Math.max(newFrom.getTime(), slice.validFrom.getTime()));
-      const overlapEnd = new Date(Math.min(newTo.getTime(), slice.validTo.getTime()));
+      const overlapStart = new Date(
+        Math.max(newFrom.getTime(), slice.validFrom.getTime()),
+      );
+      const overlapEnd = new Date(
+        Math.min(newTo.getTime(), slice.validTo.getTime()),
+      );
       // Note: if newFrom equals slice.validTo or newTo equals slice.validFrom, half-open [from, to) intervals do not overlap.
-      if (overlapStart < overlapEnd && newFrom.getTime() === slice.validFrom.getTime()) {
+      if (
+        overlapStart < overlapEnd &&
+        newFrom.getTime() === slice.validFrom.getTime()
+      ) {
         // Direct replacement of start time - will be closed atomically
         continue;
       }
@@ -357,16 +452,16 @@ export class ProfileHistoryService {
       throw new BadRequestException('userId or username must be provided.');
     }
 
-    if (this.prisma?.user) {
+    if (this.db?.user) {
       // Check if it's already a UUID userId
-      const userById = await this.prisma.user.findUnique({
+      const userById = await this.db.user.findUnique({
         where: { id: userIdOrUsername },
         select: { id: true },
       });
       if (userById) return userById.id;
 
       // Otherwise look up by username
-      const userByUsername = await this.prisma.user.findUnique({
+      const userByUsername = await this.db.user.findUnique({
         where: { username: userIdOrUsername },
         select: { id: true },
       });
@@ -377,7 +472,7 @@ export class ProfileHistoryService {
     return userIdOrUsername;
   }
 
-  private getUserHistoryStore(userId: string): DeveloperProfileHistory[] {
+  private getUserHistoryStore(userId: string): DeveloperProfileHistoryRecord[] {
     let store = this.memoryStore.get(userId);
     if (!store) {
       store = [];
@@ -386,7 +481,7 @@ export class ProfileHistoryService {
     return store;
   }
 
-  private syncToMemory(record: DeveloperProfileHistory): void {
+  private syncToMemory(record: DeveloperProfileHistoryRecord): void {
     const store = this.getUserHistoryStore(record.userId);
     const existingIndex = store.findIndex((r) => r.id === record.id);
     if (existingIndex >= 0) {
@@ -396,7 +491,9 @@ export class ProfileHistoryService {
     }
   }
 
-  private mapToSnapshot(rec: DeveloperProfileHistory): BiTemporalDeveloperSnapshot {
+  private mapToSnapshot(
+    rec: DeveloperProfileHistoryRecord,
+  ): BiTemporalDeveloperSnapshot {
     const isCurrent =
       rec.supersededAt === null &&
       rec.validTo.getTime() === ProfileHistoryService.FAR_FUTURE.getTime();

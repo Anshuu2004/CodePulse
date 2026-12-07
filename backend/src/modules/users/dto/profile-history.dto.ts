@@ -9,7 +9,17 @@ import {
   IsDateString,
   IsInt,
 } from 'class-validator';
-import { Tier } from '@prisma/client';
+export const Tier = {
+  BRONZE: 'BRONZE',
+  SILVER: 'SILVER',
+  GOLD: 'GOLD',
+  PLATINUM: 'PLATINUM',
+  DIAMOND: 'DIAMOND',
+  MASTER: 'MASTER',
+  GRANDMASTER: 'GRANDMASTER',
+} as const;
+
+export type Tier = (typeof Tier)[keyof typeof Tier];
 
 export class RecordProfileMutationDto {
   @ApiProperty({ description: 'ID of the user' })
@@ -27,7 +37,10 @@ export class RecordProfileMutationDto {
   @IsOptional()
   tier?: Tier;
 
-  @ApiPropertyOptional({ description: 'List of top programming languages', type: [String] })
+  @ApiPropertyOptional({
+    description: 'List of top programming languages',
+    type: [String],
+  })
   @IsArray()
   @IsOptional()
   topLanguages?: string[];
@@ -48,14 +61,16 @@ export class RecordProfileMutationDto {
   xp?: number;
 
   @ApiPropertyOptional({
-    description: 'Valid-time beginning (effective real-world date). Defaults to current time if omitted.',
+    description:
+      'Valid-time beginning (effective real-world date). Defaults to current time if omitted.',
   })
   @IsDateString()
   @IsOptional()
   validFrom?: string;
 
   @ApiPropertyOptional({
-    description: 'Valid-time end date. Defaults to far future (9999-12-31) for active slices.',
+    description:
+      'Valid-time end date. Defaults to far future (9999-12-31) for active slices.',
   })
   @IsDateString()
   @IsOptional()
@@ -71,21 +86,24 @@ export class RecordProfileMutationDto {
 
 export class GetProfileHistoryQueryDto {
   @ApiPropertyOptional({
-    description: 'Valid-time query point (ISO-8601 string, e.g. 2026-06-01T00:00:00Z). Defaults to current time.',
+    description:
+      'Valid-time query point (ISO-8601 string, e.g. 2026-06-01T00:00:00Z). Defaults to current time.',
   })
   @IsDateString()
   @IsOptional()
   at?: string;
 
   @ApiPropertyOptional({
-    description: 'System-time (asOf transaction time query point) for true bi-temporal state exploration.',
+    description:
+      'System-time (asOf transaction time query point) for true bi-temporal state exploration.',
   })
   @IsDateString()
   @IsOptional()
   asOf?: string;
 
   @ApiPropertyOptional({
-    description: 'Whether to return the complete chronological validity timeline of slices.',
+    description:
+      'Whether to return the complete chronological validity timeline of slices.',
   })
   @IsOptional()
   timeline?: string;
@@ -125,9 +143,14 @@ export class HistoricalProfileResponseDto {
   @ApiProperty({ description: 'End of real-world valid interval' })
   validTo: Date;
 
-  @ApiProperty({ description: 'System-time when fact was recorded into database' })
+  @ApiProperty({
+    description: 'System-time when fact was recorded into database',
+  })
   recordedAt: Date;
 
-  @ApiPropertyOptional({ description: 'System-time when fact was superseded/replaced (null if active)' })
+  @ApiPropertyOptional({
+    description:
+      'System-time when fact was superseded/replaced (null if active)',
+  })
   supersededAt?: Date | null;
 }

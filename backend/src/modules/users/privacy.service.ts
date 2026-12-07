@@ -16,6 +16,112 @@ import {
   VerifyCertificateResponseDto,
 } from './dto/privacy.dto';
 
+const PRISMA_DB_NULL =
+  (Prisma as unknown as { DbNull?: unknown }).DbNull ?? null;
+
+interface PrivacyUserRecord {
+  id: string;
+  username: string;
+  email?: string | null;
+  authEmail?: string | null;
+  isAnonymized?: boolean;
+  refreshTokens?: unknown[];
+  passwordResetTokens?: unknown[];
+  apiKeys?: unknown[];
+  battlesAsChallenger?: unknown[];
+  battlesAsOpponent?: unknown[];
+}
+
+interface GdprCertificateMetadata {
+  refreshTokensPurged: number;
+  passwordResetTokensPurged: number;
+  apiKeysPurged: number;
+  notificationsPurged: number;
+  activitiesPurged: number;
+  auditLogsPurged: number;
+  redisKeysInvalidated: number;
+}
+
+interface GdprDeletionCertificateRecord {
+  id: string;
+  certificateNumber: string;
+  userId: string;
+  anonymizedHandle: string;
+  shreddedAt: Date;
+  sha256Signature: string;
+  exportableToken?: string | null;
+  purgedCategories: GdprDeletionCertificateDto['purgedCategories'];
+  metadata?: GdprCertificateMetadata | null;
+}
+
+interface DeleteManyDelegate {
+  count?(args: { where: Record<string, unknown> }): Promise<number>;
+  deleteMany(args: {
+    where: Record<string, unknown>;
+  }): Promise<{ count: number }>;
+}
+
+interface AuditLogDelegate {
+  count(args: { where: Record<string, unknown> }): Promise<number>;
+  deleteMany(args: {
+    where: Record<string, unknown>;
+  }): Promise<{ count: number }>;
+}
+
+interface PrivacyTxAdapter {
+  refreshToken: Required<DeleteManyDelegate>;
+  passwordResetToken: Required<DeleteManyDelegate>;
+  apiKey: Required<DeleteManyDelegate>;
+  notification: Required<DeleteManyDelegate>;
+  notificationOutbox: Required<DeleteManyDelegate>;
+  activity: Required<DeleteManyDelegate>;
+  signalPreKeyBundle: DeleteManyDelegate;
+  userSettings: DeleteManyDelegate;
+  follows: DeleteManyDelegate;
+  auditLog?: AuditLogDelegate;
+  user: {
+    update(args: {
+      where: { id: string };
+      data: Record<string, unknown>;
+    }): Promise<PrivacyUserRecord>;
+  };
+  gdprDeletionCertificate: {
+    create(args: {
+      data: {
+        certificateNumber: string;
+        userId: string;
+        anonymizedHandle: string;
+        shreddedAt: Date;
+        reason: string;
+        sha256Signature: string;
+        purgedCategories: GdprDeletionCertificateDto['purgedCategories'];
+        metadata: GdprCertificateMetadata;
+        exportableToken: string;
+      };
+    }): Promise<GdprDeletionCertificateRecord>;
+  };
+}
+
+interface PrivacyPrismaAdapter {
+  user: {
+    findUnique(args: {
+      where: { id?: string; username?: string };
+      include?: Record<string, boolean>;
+    }): Promise<PrivacyUserRecord | null>;
+  };
+  gdprDeletionCertificate: {
+    findFirst(args: {
+      where: { OR: Array<Record<string, string>> };
+    }): Promise<GdprDeletionCertificateRecord | null>;
+  };
+  $transaction<T>(fn: (tx: PrivacyTxAdapter) => Promise<T>): Promise<T>;
+}
+
+interface RedisPatternDeletable {
+  delPattern?: (pattern: string) => Promise<number>;
+  del: (key: string) => Promise<number>;
+}
+
 @Injectable()
 export class PrivacyService {
   private readonly logger = new Logger(PrivacyService.name);
@@ -25,11 +131,15 @@ export class PrivacyService {
     private readonly redisService: RedisService,
   ) {}
 
+  private get db(): PrivacyPrismaAdapter {
+    return this.prisma as unknown as PrivacyPrismaAdapter;
+  }
+
   /**
    * Previews the GDPR shredding and anonymization impact for a user account before confirmation.
    */
   async previewShred(userId: string): Promise<ShredPreviewDto> {
-    const user = await this.prisma.user.findUnique({
+    const user = await this.db.user.findUnique({
       where: { id: userId },
       include: {
         refreshTokens: true,
@@ -45,11 +155,14 @@ export class PrivacyService {
     }
 
     if (user.isAnonymized) {
-      throw new BadRequestException('User account has already been cryptographically shredded');
+      throw new BadRequestException(
+        'User account has already been cryptographically shredded',
+      );
     }
 
     const totalBattles =
-      (user.battlesAsChallenger?.length || 0) + (user.battlesAsOpponent?.length || 0);
+      (user.battlesAsChallenger?.length || 0) +
+      (user.battlesAsOpponent?.length || 0);
 
     return {
       userId: user.id,
@@ -90,7 +203,7 @@ export class PrivacyService {
     userId: string,
     options?: ConfirmAccountDeletionDto,
   ): Promise<GdprDeletionCertificateDto> {
-    const user = await this.prisma.user.findUnique({
+    const user = await this.db.user.findUnique({
       where: { id: userId },
     });
 
@@ -105,7 +218,10 @@ export class PrivacyService {
     }
 
     // Confirmation check if confirmUsername was provided
-    if (options?.confirmUsername && options.confirmUsername.trim() !== user.username.trim()) {
+    if (
+      options?.confirmUsername &&
+      options.confirmUsername.trim() !== user.username.trim()
+    ) {
       throw new BadRequestException(
         `Confirmation username '${options.confirmUsername}' does not match target account username '${user.username}'`,
       );
@@ -132,23 +248,31 @@ export class PrivacyService {
     const shreddedPassword = crypto.randomBytes(32).toString('hex');
 
     // Run database erasure inside an atomic transaction
-    const { certificate, summary } = await this.prisma.$transaction(
-      async (tx) => {
+    const { certificate, summary } = await this.db.$transaction(
+      async (tx: PrivacyTxAdapter) => {
         // 1. Count items before purging for certificate generation
-        const refreshTokensCount = await tx.refreshToken.count({ where: { userId } });
-        const resetTokensCount = await tx.passwordResetToken.count({ where: { userId } });
+        const refreshTokensCount = await tx.refreshToken.count({
+          where: { userId },
+        });
+        const resetTokensCount = await tx.passwordResetToken.count({
+          where: { userId },
+        });
         const apiKeysCount = await tx.apiKey.count({ where: { userId } });
-        const notificationsCount = await tx.notification.count({ where: { userId } });
-        const outboxCount = await tx.notificationOutbox.count({ where: { userId } });
+        const notificationsCount = await tx.notification.count({
+          where: { userId },
+        });
+        const outboxCount = await tx.notificationOutbox.count({
+          where: { userId },
+        });
         const activitiesCount = await tx.activity.count({ where: { userId } });
 
         let auditLogsCount = 0;
         // Purge audit logs if the table exists
-        if ((tx as any).auditLog) {
-          auditLogsCount = await (tx as any).auditLog.count({
+        if (tx.auditLog) {
+          auditLogsCount = await tx.auditLog.count({
             where: { OR: [{ actorId: userId }, { targetId: userId }] },
           });
-          await (tx as any).auditLog.deleteMany({
+          await tx.auditLog.deleteMany({
             where: { OR: [{ actorId: userId }, { targetId: userId }] },
           });
         }
@@ -188,8 +312,8 @@ export class PrivacyService {
             website: null,
             githubUrl: null,
             isOnline: false,
-            socialLinks: Prisma.DbNull,
-            settings: Prisma.DbNull,
+            socialLinks: PRISMA_DB_NULL,
+            settings: PRISMA_DB_NULL,
             deletedAt: new Date(),
             isAnonymized: true,
             anonymizedAt: new Date(),
@@ -223,14 +347,23 @@ export class PrivacyService {
             'signalPreKeyBundle',
           ],
           tokens: ['refreshTokens', 'passwordResetTokens', 'deviceSessions'],
-          auditTrails: ['personalAuditLogs', 'activityTimeline', 'notifications'],
-          cacheStores: ['redisUserCache', 'redisSessionKeys', 'redisRateLimits'],
+          auditTrails: [
+            'personalAuditLogs',
+            'activityTimeline',
+            'notifications',
+          ],
+          cacheStores: [
+            'redisUserCache',
+            'redisSessionKeys',
+            'redisRateLimits',
+          ],
         };
 
         const preservedCategories = {
           historicalMatches:
             'Preserved with anonymized participant IDs to maintain opponent Elo rating mathematical integrity (GDPR Recital 47, Art 17(3)(e))',
-          leaderboardIntegrity: 'Preserved as non-attributable statistical aggregate',
+          leaderboardIntegrity:
+            'Preserved as non-attributable statistical aggregate',
         };
 
         const shredSummary = {
@@ -271,7 +404,7 @@ export class PrivacyService {
         ).toString('base64');
 
         // 5. Store certificate in PostgreSQL
-        const createdCert = await (tx as any).gdprDeletionCertificate.create({
+        const createdCert = await tx.gdprDeletionCertificate.create({
           data: {
             certificateNumber,
             userId,
@@ -279,8 +412,8 @@ export class PrivacyService {
             shreddedAt: new Date(executedAt),
             reason,
             sha256Signature,
-            purgedCategories: purgedCategories as any,
-            metadata: shredSummary as any,
+            purgedCategories,
+            metadata: shredSummary,
             exportableToken,
           },
         });
@@ -361,17 +494,21 @@ export class PrivacyService {
       patterns.push(`user:profile:${previousUsername}*`);
     }
 
+    const redisClient = this.redisService as unknown as RedisPatternDeletable;
     for (const pattern of patterns) {
       try {
-        if (typeof (this.redisService as any).delPattern === 'function') {
-          const deleted = await (this.redisService as any).delPattern(pattern);
+        if (typeof redisClient.delPattern === 'function') {
+          const deleted = await redisClient.delPattern(pattern);
           count += deleted;
         } else {
           const deleted = await this.redisService.del(pattern.replace('*', ''));
           count += deleted;
         }
-      } catch (err: any) {
-        this.logger.warn(`Failed invalidating Redis pattern ${pattern}: ${err.message}`);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `Failed invalidating Redis pattern ${pattern}: ${message}`,
+        );
       }
     }
 
@@ -384,7 +521,7 @@ export class PrivacyService {
   async getDeletionCertificate(
     certificateIdOrNumber: string,
   ): Promise<GdprDeletionCertificateDto> {
-    const cert = await (this.prisma as any).gdprDeletionCertificate.findFirst({
+    const cert = await this.db.gdprDeletionCertificate.findFirst({
       where: {
         OR: [
           { id: certificateIdOrNumber },
@@ -407,13 +544,14 @@ export class PrivacyService {
       executedAt: cert.shreddedAt.toISOString(),
       status: 'CRYPTOGRAPHICALLY_SHREDDED',
       legalBasis: 'GDPR Article 17 - Right to Erasure',
-      purgedCategories: cert.purgedCategories as any,
+      purgedCategories: cert.purgedCategories,
       preservedCategories: {
         historicalMatches:
           'Preserved with anonymized participant IDs to maintain opponent Elo rating mathematical integrity (GDPR Recital 47, Art 17(3)(e))',
-        leaderboardIntegrity: 'Preserved as non-attributable statistical aggregate',
+        leaderboardIntegrity:
+          'Preserved as non-attributable statistical aggregate',
       },
-      summary: (cert.metadata as any) || {
+      summary: cert.metadata || {
         refreshTokensPurged: 0,
         passwordResetTokensPurged: 0,
         apiKeysPurged: 0,
@@ -439,7 +577,7 @@ export class PrivacyService {
       try {
         const decoded = JSON.parse(
           Buffer.from(dto.exportableToken, 'base64').toString('utf-8'),
-        );
+        ) as { certificateNumber?: string };
         certNumber = decoded.certificateNumber;
       } catch {
         return {
@@ -459,11 +597,13 @@ export class PrivacyService {
       );
     }
 
-    const cert = await (this.prisma as any).gdprDeletionCertificate.findFirst({
+    const cert = await this.db.gdprDeletionCertificate.findFirst({
       where: {
         OR: [
           ...(certNumber ? [{ certificateNumber: certNumber }] : []),
-          ...(dto.sha256Signature ? [{ sha256Signature: dto.sha256Signature }] : []),
+          ...(dto.sha256Signature
+            ? [{ sha256Signature: dto.sha256Signature }]
+            : []),
         ],
       },
     });
@@ -475,12 +615,14 @@ export class PrivacyService {
         anonymizedHandle: 'UNKNOWN',
         executedAt: new Date().toISOString(),
         sha256Signature: dto.sha256Signature || '',
-        message: 'No matching cryptographic shredding certificate found in compliance registry',
+        message:
+          'No matching cryptographic shredding certificate found in compliance registry',
       };
     }
 
     // Verify signature match
-    const isValid = !dto.sha256Signature || dto.sha256Signature === cert.sha256Signature;
+    const isValid =
+      !dto.sha256Signature || dto.sha256Signature === cert.sha256Signature;
 
     return {
       isValid,
@@ -502,7 +644,7 @@ export class PrivacyService {
     for (let attempts = 0; attempts < 10; attempts++) {
       const suffix = Math.floor(1000 + Math.random() * 9000);
       const candidate = `Ghost-Dev-${suffix}`;
-      const existing = await this.prisma.user.findUnique({
+      const existing = await this.db.user.findUnique({
         where: { username: candidate },
       });
       if (!existing) {
@@ -513,4 +655,3 @@ export class PrivacyService {
     return `Ghost-Dev-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 90 + 10)}`;
   }
 }
-
