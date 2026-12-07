@@ -34,6 +34,7 @@ model User {
   joinedAt            DateTime          @default(now())
   updatedAt           DateTime          @updatedAt
   deletedAt           DateTime?
+  authoredProblems    AuthoredProblem[]
   xpTransactions      XpTransaction[]
   activities          Activity[]
   battlesAsChallenger Battle[]          @relation("BattleChallenger")
@@ -302,6 +303,7 @@ model LanguageStat {
 }
 
 model Challenge {
+  authoredProblem AuthoredProblem?
   id          String          @id @default(uuid())
   title       String
   description String
@@ -428,6 +430,7 @@ model UserBadge {
 }
 
 model Battle {
+  authorRoyaltyReceipts AuthorRoyaltyReceipt[]
   id                 String       @id @default(uuid())
   challengerId       String
   opponentId         String
@@ -631,6 +634,8 @@ model LeaderboardCache {
 }
 
 model XpTransaction {
+  eventKey String? @unique
+  authorRoyaltyReceipt AuthorRoyaltyReceipt?
   id          String   @id @default(uuid())
   userId      String
   amount      Int
@@ -1874,6 +1879,8 @@ enum ReportScope {
   INDIVIDUAL
   TEAM
   SYSTEM
+}
+
 model RepositoryQualityScorecard {
   id                 String     @id @default(uuid())
   repositoryId       String     @unique
@@ -1891,6 +1898,8 @@ model RepositoryQualityScorecard {
 
   @@index([repositoryId])
   @@map("repository_quality_scorecards")
+}
+
 enum FraudAlertStatus {
   FLAGGED
   QUARANTINED
@@ -2036,4 +2045,42 @@ model PredictionStake {
   @@index([poolId, chosenPlayerId])
   @@index([userId])
   @@map("prediction_stakes")
+}
+
+model AuthoredProblem {
+  id String @id @default(uuid())
+  authorId String
+  title String
+  description String
+  difficulty Difficulty
+  category String
+  referenceSolution String
+  testGeneratorScript String?
+  validationSchema Json?
+  status String @default("DRAFT")
+  fuzzingResult Json
+  qualityScore Json
+  publishedChallengeId String? @unique
+  usageCount Int @default(0)
+  royaltiesAwarded Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  author User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  publishedChallenge Challenge? @relation(fields: [publishedChallengeId], references: [id], onDelete: SetNull)
+  royaltyReceipts AuthorRoyaltyReceipt[]
+  @@index([authorId, createdAt])
+  @@map("authored_problems")
+}
+model AuthorRoyaltyReceipt {
+  id String @id @default(uuid())
+  problemId String
+  battleId String
+  amount Int
+  xpEventKey String @unique
+  createdAt DateTime @default(now())
+  problem AuthoredProblem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  battle Battle @relation(fields: [battleId], references: [id], onDelete: Restrict)
+  xpTransaction XpTransaction @relation(fields: [xpEventKey], references: [eventKey], onDelete: Restrict)
+  @@unique([problemId, battleId])
+  @@map("author_royalty_receipts")
 }

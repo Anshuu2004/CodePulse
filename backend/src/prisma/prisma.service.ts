@@ -1,3 +1,12 @@
+import {
+  Inject,
+  Injectable,
+  Optional,
+  type OnModuleInit,
+  type OnModuleDestroy,
+} from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+
 export interface FederatedReportFilter {
   minXp?: number;
   role?: string;
@@ -12,7 +21,10 @@ export interface FederatedJoinQueryPlan {
 }
 
 export interface RawSqlRunner {
-  queryRaw: (sql: string, params: Array<string | number>) => Promise<unknown[]> | unknown[];
+  queryRaw: (
+    sql: string,
+    params: Array<string | number>,
+  ) => Promise<unknown[]> | unknown[];
 }
 
 export function buildFederatedAdminReportQuery(
@@ -31,7 +43,8 @@ export function buildFederatedAdminReportQuery(
     predicates.push(`u.role = $${params.length}`);
   }
 
-  const whereClause = predicates.length > 0 ? `WHERE ${predicates.join(' AND ')}` : '';
+  const whereClause =
+    predicates.length > 0 ? `WHERE ${predicates.join(' AND ')}` : '';
   const safeLimit = Math.max(1, Math.min(500, filter.limit ?? 50));
   params.push(safeLimit);
 
@@ -59,10 +72,29 @@ export function buildFederatedAdminReportQuery(
   };
 }
 
-export class PrismaService {
-  constructor(private readonly rawRunner?: RawSqlRunner) {}
+@Injectable()
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnModuleDestroy
+{
+  constructor(
+    @Optional()
+    @Inject('FEDERATED_REPORT_RUNNER')
+    private readonly rawRunner?: RawSqlRunner,
+  ) {
+    super();
+  }
 
-  getFederatedReportPlan(filter: FederatedReportFilter = {}): FederatedJoinQueryPlan {
+  async onModuleInit() {
+    await this.$connect();
+  }
+  async onModuleDestroy() {
+    await this.$disconnect();
+  }
+
+  getFederatedReportPlan(
+    filter: FederatedReportFilter = {},
+  ): FederatedJoinQueryPlan {
     return buildFederatedAdminReportQuery(filter);
   }
 
