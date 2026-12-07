@@ -36,18 +36,23 @@ export class PluginSandboxBridge {
   private readonly pluginStore = new Map<string, Record<string, unknown>>();
   private readonly notifications: Array<{ pluginId: string; message: string }> = [];
   private editorBuffer = '// CodePulse workspace buffer';
+  private grantedPermissions: Set<PluginPermission>;
 
   constructor(
     private readonly manifest: PluginManifest,
-    private grantedPermissions: Set<PluginPermission> = new Set(manifest.permissions),
+    grantedPermissions?: Set<PluginPermission> | readonly PluginPermission[],
     private enabled = true,
-  ) {}
+  ) {
+    this.grantedPermissions = new Set(grantedPermissions ?? manifest.permissions);
+  }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
   }
 
-  setGrantedPermissions(permissions: PluginPermission[]): void {
+  setGrantedPermissions(
+    permissions: Set<PluginPermission> | readonly PluginPermission[],
+  ): void {
     this.grantedPermissions = new Set(permissions);
   }
 
