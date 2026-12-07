@@ -1,3 +1,9 @@
+import {
+  ExplainExecutor,
+  QueryAnalysisResult,
+  QueryAnalyzerService,
+} from './query-analyzer.service';
+
 export interface FederatedReportFilter {
   minXp?: number;
   role?: string;
@@ -59,11 +65,55 @@ export function buildFederatedAdminReportQuery(
   };
 }
 
+export interface GuardrailedQueryParams<TResult = unknown> {
+  model: string;
+  operation: 'findMany' | 'rawQuery';
+  args?: unknown;
+  query: () => Promise<TResult> | TResult;
+}
+
 export class PrismaService {
-  constructor(private readonly rawRunner?: RawSqlRunner) {}
+  private readonly rawRunner?: RawSqlRunner;
+  private readonly queryAnalyzer: QueryAnalyzerService;
+
+  constructor(
+    runnerOrAnalyzer?: RawSqlRunner | QueryAnalyzerService,
+    analyzer?: QueryAnalyzerService,
+  ) {
+    if (runnerOrAnalyzer instanceof QueryAnalyzerService) {
+      this.queryAnalyzer = runnerOrAnalyzer;
+    } else {
+      this.rawRunner = runnerOrAnalyzer;
+      this.queryAnalyzer = analyzer ?? new QueryAnalyzerService();
+    }
+  }
 
   getFederatedReportPlan(filter: FederatedReportFilter = {}): FederatedJoinQueryPlan {
     return buildFederatedAdminReportQuery(filter);
+  }
+
+  async executeWithGuardrail<TResult = unknown>(
+    params: GuardrailedQueryParams<TResult>,
+    explainExecutor?: ExplainExecutor,
+  ): Promise<{ result: TResult; analysis?: QueryAnalysisResult }> {
+    let analysis: QueryAnalysisResult | undefined;
+
+    if (explainExecutor) {
+      const descriptor = JSON.stringify({
+        model: params.model,
+        operation: params.operation,
+        args: params.args ?? {},
+      });
+      analysis = await this.queryAnalyzer.analyzeQuery({
+        modelOrTarget: params.model,
+        operation: params.operation,
+        queryDescriptor: `SELECT * FROM "${params.model}" /* ${descriptor} */`,
+        explainExecutor,
+      });
+    }
+
+    const result = await params.query();
+    return { result, analysis };
   }
 
   async executeFederatedAdminReport<TRow = Record<string, unknown>>(
