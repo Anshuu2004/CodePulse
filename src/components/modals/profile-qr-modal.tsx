@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   Dialog,
   DialogContent,
@@ -78,19 +78,21 @@ const FRAME_CONFIGS: Record<
   },
 };
 
+const subscribeNoop = () => () => {};
+
 export function ProfileQrModal({ isOpen, onClose, user }: ProfileQrModalProps) {
   const [frame, setFrame] = useState<FrameStyle>("cyber-neon");
-  const [profileUrl, setProfileUrl] = useState<string>("");
   const [isCopied, setIsCopied] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
 
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setProfileUrl(
-        `${window.location.origin}/profile/${user?.username || "developer"}`,
-      );
-    }
-  }, [user]);
+  const origin = useSyncExternalStore(
+    subscribeNoop,
+    () => (typeof window !== "undefined" ? window.location.origin : ""),
+    () => "",
+  );
+  const profileUrl = origin
+    ? `${origin}/profile/${user?.username || "developer"}`
+    : "";
 
   const config = FRAME_CONFIGS[frame];
 
