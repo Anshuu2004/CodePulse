@@ -320,8 +320,10 @@ export class DifficultyCalibratorService {
     }
 
     // Determine player Elo rating
-    let resolvedPlayerRating = playerRating;
-    if (resolvedPlayerRating === undefined) {
+    let resolvedPlayerRating: number;
+    if (typeof playerRating === 'number' && Number.isFinite(playerRating)) {
+      resolvedPlayerRating = playerRating;
+    } else {
       const battleRating = await this.prisma.battleRating.findUnique({
         where: { userId },
       });
@@ -499,8 +501,8 @@ export class DifficultyCalibratorService {
     // Pre-fetch player battle ratings to avoid N+1 queries
     const allUserIds = new Set<string>();
     for (const c of challenges) {
-      c.users?.forEach((u) => allUserIds.add(u.userId));
-      c.submissions?.forEach((s) => allUserIds.add(s.userId));
+      c.users?.forEach((u: { userId: string }) => allUserIds.add(u.userId));
+      c.submissions?.forEach((s: { userId: string }) => allUserIds.add(s.userId));
     }
 
     const battleRatings = await this.prisma.battleRating.findMany({
@@ -508,7 +510,9 @@ export class DifficultyCalibratorService {
       select: { userId: true, elo: true },
     });
     const playerRatingMap = new Map<string, number>();
-    battleRatings.forEach((br) => playerRatingMap.set(br.userId, br.elo));
+    battleRatings.forEach((br: { userId: string; elo: number }) =>
+      playerRatingMap.set(br.userId, br.elo),
+    );
 
     let calibratedCount = 0;
 

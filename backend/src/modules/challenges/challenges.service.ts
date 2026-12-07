@@ -187,15 +187,17 @@ export class ChallengesService {
       };
 
       if (this.prisma.$transaction) {
-        await this.prisma.$transaction(async (tx) => processSingle(tx));
+        await this.prisma.$transaction(async (tx: Prisma.TransactionClient) =>
+          processSingle(tx),
+        );
       } else {
-        await processSingle(this.prisma);
+        await processSingle(this.prisma as unknown as Prisma.TransactionClient);
       }
     }
   }
 
   async claimChallengeReward(userId: string, challengeId: string) {
-    return this.prisma.$transaction(async (tx) => {
+    return this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const userChallenge = await tx.userChallenge.findUnique({
         where: {
           userId_challengeId: {
