@@ -26,9 +26,11 @@ describe("BattleIntro", () => {
     expect(screen.getByText("Loading GitHub Data...")).toBeInTheDocument();
 
     // Advance 4 steps (800ms each = 3200ms)
-    act(() => {
-      vi.advanceTimersByTime(3200);
-    });
+    for (let i = 0; i < 4; i++) {
+      act(() => {
+        vi.advanceTimersByTime(800);
+      });
+    }
 
     // Battle Begins step is shown with countdown
     expect(screen.getByText("⚔️ Battle Begins")).toBeInTheDocument();
