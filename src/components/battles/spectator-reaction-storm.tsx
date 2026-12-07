@@ -47,9 +47,9 @@ export const SpectatorReactionStorm: React.FC<SpectatorReactionStormProps> = ({
   const emojiIdxRef = useRef<Uint8Array>(new Uint8Array(capacity));
 
   const animFrameRef = useRef<number | null>(null);
-  const lastTimeRef = useRef<number>(performance.now());
+  const lastTimeRef = useRef<number>(0);
   const frameCountRef = useRef<number>(0);
-  const fpsTimerRef = useRef<number>(performance.now());
+  const fpsTimerRef = useRef<number>(0);
 
   // Spawn single particle into buffer
   const spawnParticle = useCallback(
@@ -113,10 +113,18 @@ export const SpectatorReactionStorm: React.FC<SpectatorReactionStormProps> = ({
     };
     updateSize();
 
-    const ctx = canvas.getContext("2d");
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
     if (!ctx) return;
 
     let isRunning = true;
+    const initialNow = typeof performance !== "undefined" ? performance.now() : 0;
+    lastTimeRef.current = initialNow;
+    fpsTimerRef.current = initialNow;
 
     const renderLoop = (now: number) => {
       if (!isRunning) return;
@@ -137,7 +145,7 @@ export const SpectatorReactionStorm: React.FC<SpectatorReactionStormProps> = ({
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      let count = particleCountRef.current;
+      const count = particleCountRef.current;
       let writeIdx = 0;
 
       // High-performance typed-array loop
