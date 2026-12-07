@@ -36,6 +36,37 @@ const LWE_R = [-1, 1, 0];
 const LWE_E1 = [1, 0, -1];
 const LWE_E2 = 1;
 
+const KEM_PK_PREFIX = Buffer.from('ML-KEM-768-PK', 'utf8');
+const KEM_SK_PREFIX = Buffer.from('ML-KEM-768-SK', 'utf8');
+const KEM_CT_PAD_PREFIX = Buffer.from('ML-KEM-768-CT-PAD', 'utf8');
+const KEM_HALF_Q = Math.round(ML_KEM_768.q / 2);
+
+const PRECOMPUTED_KEM_SCALARS = (() => {
+  const q = ML_KEM_768.q;
+  const k = ML_KEM_768.k;
+  const b = [0, 0, 0];
+  const u = [0, 0, 0];
+
+  for (let i = 0; i < k; i++) {
+    let sumB = 0;
+    let sumU = 0;
+    for (let j = 0; j < k; j++) {
+      sumB += LWE_A[i][j] * LWE_S[j];
+      sumU += LWE_A[j][i] * LWE_R[j];
+    }
+    b[i] = ((sumB + LWE_E[i]) % q + q) % q;
+    u[i] = ((sumU + LWE_E1[i]) % q + q) % q;
+  }
+
+  let br = 0;
+  let su = 0;
+  for (let i = 0; i < k; i++) {
+    br += b[i] * LWE_R[i];
+    su += LWE_S[i] * u[i];
+  }
+  return { br, su };
+})();
+
 export interface KemKeypair {
   publicKey: string;
   secretKey: string;
@@ -105,14 +136,14 @@ export class PostQuantumClient {
     const z = seed.subarray(32, 64);
 
     const shakePk = crypto.createHash('shake256', { outputLength: ML_KEM_768.publicKeyBytes });
-    shakePk.update(Buffer.from('ML-KEM-768-PK', 'utf8'));
+    shakePk.update(KEM_PK_PREFIX);
     shakePk.update(d);
     const publicKey = shakePk.digest();
 
     const shakeSk = crypto.createHash('shake256', {
       outputLength: ML_KEM_768.secretKeyBytes - ML_KEM_768.publicKeyBytes - 64,
     });
-    shakeSk.update(Buffer.from('ML-KEM-768-SK', 'utf8'));
+    shakeSk.update(KEM_SK_PREFIX);
     shakeSk.update(d);
     shakeSk.update(z);
     const skCore = shakeSk.digest();
@@ -142,33 +173,21 @@ export class PostQuantumClient {
     const kBar = gHash.subarray(0, 32);
 
     const q = ML_KEM_768.q;
-    const k = ML_KEM_768.k;
+    const { br } = PRECOMPUTED_KEM_SCALARS;
+    const encZero = ((br + LWE_E2) % q + q) % q;
+    const encOne = ((br + LWE_E2 + KEM_HALF_Q) % q + q) % q;
 
-    const b = [0, 0, 0];
-    for (let i = 0; i < k; i++) {
-      let sum = 0;
-      for (let j = 0; j < k; j++) sum += LWE_A[i][j] * LWE_S[j];
-      b[i] = ((sum + LWE_E[i]) % q + q) % q;
-    }
-
-    const v = new Int16Array(256);
-    let br = 0;
-    for (let i = 0; i < k; i++) br += b[i] * LWE_R[i];
-
+    const ciphertext = Buffer.allocUnsafe(ML_KEM_768.ciphertextBytes);
     for (let bitIdx = 0; bitIdx < 256; bitIdx++) {
-      const byte = m[Math.floor(bitIdx / 8)];
-      const bit = (byte >> (bitIdx % 8)) & 1;
-      v[bitIdx] = ((br + LWE_E2 + Math.round(q / 2) * bit) % q + q) % q;
+      const bit = (m[bitIdx >> 3] >> (bitIdx & 7)) & 1;
+      ciphertext.writeInt16LE(bit ? encOne : encZero, bitIdx << 1);
     }
 
-    const vBuf = Buffer.from(v.buffer);
     const shakeCt = crypto.createHash('shake256', { outputLength: ML_KEM_768.ciphertextBytes - 512 });
-    shakeCt.update(Buffer.from('ML-KEM-768-CT-PAD', 'utf8'));
+    shakeCt.update(KEM_CT_PAD_PREFIX);
     shakeCt.update(pk);
     shakeCt.update(m);
-    const pad = shakeCt.digest();
-
-    const ciphertext = Buffer.concat([vBuf, pad]);
+    shakeCt.digest().copy(ciphertext, 512);
 
     const ctHash = crypto.createHash('sha3-256').update(ciphertext).digest();
     const sharedSecret = crypto.createHash('sha3-256').update(kBar).update(ctHash).digest();
@@ -194,28 +213,14 @@ export class PostQuantumClient {
     const pk = sk.subarray(sk.length - ML_KEM_768.publicKeyBytes);
     const pkHash = crypto.createHash('sha3-256').update(pk).digest();
 
-    const vRaw = ct.subarray(0, 512);
-    const v = new Int16Array(vRaw.buffer, vRaw.byteOffset, 256);
-
     const q = ML_KEM_768.q;
-    const k = ML_KEM_768.k;
-
-    const u = [0, 0, 0];
-    for (let j = 0; j < k; j++) {
-      let sum = 0;
-      for (let i = 0; i < k; i++) sum += LWE_A[i][j] * LWE_R[i];
-      u[j] = ((sum + LWE_E1[j]) % q + q) % q;
-    }
-
-    let su = 0;
-    for (let j = 0; j < k; j++) su += LWE_S[j] * u[j];
+    const { su } = PRECOMPUTED_KEM_SCALARS;
 
     const mRecovered = Buffer.alloc(32);
     for (let bitIdx = 0; bitIdx < 256; bitIdx++) {
-      const diff = ((v[bitIdx] - su) % q + q) % q;
-      const recoveredBit = Math.round(diff / (q / 2)) % 2;
-      const byteIdx = Math.floor(bitIdx / 8);
-      mRecovered[byteIdx] |= recoveredBit << (bitIdx % 8);
+      const diff = ((ct.readInt16LE(bitIdx << 1) - su) % q + q) % q;
+      const recoveredBit = Math.round(diff / (q / 2)) & 1;
+      mRecovered[bitIdx >> 3] |= recoveredBit << (bitIdx & 7);
     }
 
     const gHash = crypto.createHash('sha3-512').update(mRecovered).update(pkHash).digest();
@@ -223,7 +228,7 @@ export class PostQuantumClient {
 
     const expectedPad = crypto
       .createHash('shake256', { outputLength: ML_KEM_768.ciphertextBytes - 512 })
-      .update(Buffer.from('ML-KEM-768-CT-PAD', 'utf8'))
+      .update(KEM_CT_PAD_PREFIX)
       .update(pk)
       .update(mRecovered)
       .digest();
