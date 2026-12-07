@@ -19,7 +19,7 @@ export function LanguageDistribution({
   data,
 }: LanguageDistributionProps) {
   const [viewType, setViewType] = useState<ViewType>('donut');
-  const langData = data || [];
+  const langData = useMemo(() => data ?? [], [data]);
 
   const totalLines = useMemo(
     () => langData.reduce((sum, l) => sum + l.linesOfCode, 0),

@@ -170,7 +170,7 @@ export function RadarCompareChart({
       animationDuration: 1000,
       animationEasing: 'cubicOut',
     };
-  }, [developers, radarIndicators]);
+  }, [developers, radarIndicators, hideLegend]);
 
   return (
     <motion.div

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -224,10 +224,16 @@ export const TechnicalDebtChart: React.FC<TechnicalDebtChartProps> = ({
   const minMI = 20;
   const maxMI = 100;
 
-  const getX = (idx: number) =>
-    paddingX + (idx / Math.max(1, timeline.length - 1)) * innerWidth;
-  const getY = (val: number) =>
-    paddingY + (1 - (val - minMI) / (maxMI - minMI)) * innerHeight;
+  const getX = useCallback(
+    (idx: number) =>
+      paddingX + (idx / Math.max(1, timeline.length - 1)) * innerWidth,
+    [paddingX, innerWidth, timeline.length],
+  );
+  const getY = useCallback(
+    (val: number) =>
+      paddingY + (1 - (val - minMI) / (maxMI - minMI)) * innerHeight,
+    [paddingY, minMI, maxMI, innerHeight],
+  );
 
   // Confidence Band Polygon Path
   const confidencePolygon = useMemo(() => {
@@ -244,14 +250,14 @@ export const TechnicalDebtChart: React.FC<TechnicalDebtChartProps> = ({
           ).toFixed(1)}`
       );
     return [...topPoints, ...bottomPoints].join(" ");
-  }, [timeline]);
+  }, [timeline, getX, getY]);
 
   // Main Prediction Line Path
   const mainLinePath = useMemo(() => {
     return timeline
       .map((p, i) => `${i === 0 ? "M" : "L"} ${getX(i).toFixed(1)} ${getY(p.maintainabilityIndex).toFixed(1)}`)
       .join(" ");
-  }, [timeline]);
+  }, [timeline, getX, getY]);
 
   const threshold65Y = getY(65);
   const threshold85Y = getY(85);
