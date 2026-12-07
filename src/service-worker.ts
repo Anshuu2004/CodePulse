@@ -79,26 +79,55 @@ self.addEventListener('fetch', (event: FetchEvent) => {
   }
 });
 
+export interface SyncEvent extends ExtendableEvent {
+  readonly lastChance: boolean;
+  readonly tag: string;
+}
+
+export interface ServiceWorkerOutgoingMessage {
+  type: 'TRIGGER_BACKGROUND_SYNC';
+  timestamp: number;
+}
+
+export interface ServiceWorkerIncomingMessage {
+  type: 'SKIP_WAITING' | 'TRIGGER_SYNC';
+}
+
 // Sync Event: Service Worker Background Sync API (Chromium / Edge / Android)
-self.addEventListener('sync', (event: any) => {
-  if (event.tag === 'codepulse-mutation-sync') {
-    event.waitUntil(
+self.addEventListener('sync', ((event: Event) => {
+  const syncEvent = event as SyncEvent;
+  if (syncEvent.tag === 'codepulse-mutation-sync') {
+    const outgoing: ServiceWorkerOutgoingMessage = {
+      type: 'TRIGGER_BACKGROUND_SYNC',
+      timestamp: Date.now(),
+    };
+    syncEvent.waitUntil(
       self.clients.matchAll().then((clients) => {
         for (const client of clients) {
-          client.postMessage({
-            type: 'TRIGGER_BACKGROUND_SYNC',
-            timestamp: Date.now(),
-          });
+          client.postMessage(outgoing);
         }
       }),
     );
   }
-});
+}) as EventListener);
 
 // Message Event: Manual sync trigger from application UI
 self.addEventListener('message', (event: ExtendableMessageEvent) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
+  const payload = event.data as Partial<ServiceWorkerIncomingMessage> | null;
+  if (payload?.type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+  } else if (payload?.type === 'TRIGGER_SYNC') {
+    const outgoing: ServiceWorkerOutgoingMessage = {
+      type: 'TRIGGER_BACKGROUND_SYNC',
+      timestamp: Date.now(),
+    };
+    event.waitUntil(
+      self.clients.matchAll().then((clients) => {
+        for (const client of clients) {
+          client.postMessage(outgoing);
+        }
+      }),
+    );
   }
 });
 
