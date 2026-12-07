@@ -34,28 +34,32 @@ export default function MentorshipPage() {
   const [requestModalMentor, setRequestModalMentor] = useState<Mentor | null>(null);
   const [shadowModalMentor, setShadowModalMentor] = useState<Mentor | null>(null);
 
-  // Fetch mentors from API on mount
+  // Fetch mentors reactively when search query or language filter changes
   useEffect(() => {
     let isMounted = true;
-    setIsLoading(true);
+    const timer = setTimeout(() => {
+      if (!isMounted) return;
+      setIsLoading(true);
 
-    fetchMentors({ search: searchQuery, language: selectedLanguage })
-      .then((data) => {
-        if (isMounted && data && data.length > 0) {
-          setMentors(data);
-        }
-      })
-      .catch(() => {
-        // Fallback already handled in fetchMentors
-      })
-      .finally(() => {
-        if (isMounted) setIsLoading(false);
-      });
+      fetchMentors({ search: searchQuery, language: selectedLanguage })
+        .then((data) => {
+          if (isMounted && data && data.length > 0) {
+            setMentors(data);
+          }
+        })
+        .catch(() => {
+          // Fallback already handled in fetchMentors
+        })
+        .finally(() => {
+          if (isMounted) setIsLoading(false);
+        });
+    }, 150);
 
     return () => {
       isMounted = false;
+      clearTimeout(timer);
     };
-  }, []);
+  }, [searchQuery, selectedLanguage]);
 
   // Filter mentors locally for instant reactivity
   const filteredMentors = useMemo(() => {
@@ -182,6 +186,7 @@ export default function MentorshipPage() {
           <div>
             Showing <span className="font-bold text-white">{filteredMentors.length}</span> matching
             mentor{filteredMentors.length === 1 ? '' : 's'}
+            {isLoading && <span className="ml-2 text-indigo-400">Syncing...</span>}
           </div>
           {(searchQuery || selectedLanguage !== 'All') && (
             <button
@@ -215,7 +220,7 @@ export default function MentorshipPage() {
           <Users className="w-10 h-10 text-slate-500 mx-auto" />
           <h3 className="text-base font-bold text-white">No mentors found</h3>
           <p className="text-xs text-slate-400 max-w-md mx-auto">
-            We couldn't find any mentors matching your search query or language filter. Try clearing
+            We couldn&apos;t find any mentors matching your search query or language filter. Try clearing
             filters or adjusting your criteria.
           </p>
           <button
