@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Flag, Shield, ZoomIn, ZoomOut, RotateCcw } from "lucide-react";
+import { Flag, Shield, ZoomIn, ZoomOut, RotateCcw, AlertCircle, RefreshCw } from "lucide-react";
+import { useTerritoryMapQuery } from "@/hooks/api/use-guilds";
 
 export interface HexTerritoryItem {
   nodeKey: string;
@@ -53,11 +54,15 @@ function hexagonPoints(cx: number, cy: number, radius = 44): string {
 
 export interface GuildConquestMapPageProps {
   nodes?: HexTerritoryItem[];
+  season?: number;
 }
 
-export const GuildConquestMapPage: React.FC<GuildConquestMapPageProps> = ({
-  nodes = DEFAULT_CONQUEST_NODES,
-}) => {
+interface GuildConquestMapCanvasProps {
+  nodes: HexTerritoryItem[];
+  season?: number;
+}
+
+function GuildConquestMapCanvas({ nodes, season }: GuildConquestMapCanvasProps) {
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -90,6 +95,7 @@ export const GuildConquestMapPage: React.FC<GuildConquestMapPageProps> = ({
               Guild & Clan Warfare — Hexagonal Territory Conquest Map
             </h1>
             <p className="text-xs text-zinc-400">
+              {season ? `Season ${season} · ` : ""}
               {nodes.length} Regional Tech Nodes · Click hexagons to inspect clan banners & drag/zoom to explore
             </p>
           </div>
@@ -243,6 +249,60 @@ export const GuildConquestMapPage: React.FC<GuildConquestMapPageProps> = ({
       </div>
     </div>
   );
+}
+
+function LiveGuildConquestMap({ season }: { season?: number }) {
+  const { data, isLoading, isError, refetch } = useTerritoryMapQuery();
+
+  if (isLoading) {
+    return (
+      <div
+        data-testid="conquest-map-loading"
+        className="min-h-screen bg-zinc-950 p-6 text-zinc-400 flex items-center justify-center text-sm"
+      >
+        Syncing live guild territory conquest map...
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div
+        data-testid="conquest-map-error"
+        className="min-h-screen bg-zinc-950 p-6 flex items-center justify-center"
+      >
+        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 flex items-center gap-4 text-rose-200 text-sm">
+          <AlertCircle className="w-5 h-5 text-rose-400" />
+          <span>Failed to load live territory conquest map.</span>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            className="px-3 py-1.5 rounded-lg bg-rose-500/20 text-xs font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <GuildConquestMapCanvas
+      nodes={data?.nodes ?? []}
+      season={data?.season ?? season}
+    />
+  );
+}
+
+export const GuildConquestMapPage: React.FC<GuildConquestMapPageProps> = ({
+  nodes,
+  season,
+}) => {
+  if (nodes !== undefined) {
+    return <GuildConquestMapCanvas nodes={nodes} season={season} />;
+  }
+
+  return <LiveGuildConquestMap season={season} />;
 };
 
 export default GuildConquestMapPage;
