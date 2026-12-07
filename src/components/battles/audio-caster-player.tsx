@@ -166,7 +166,11 @@ export const AudioCasterPlayer: React.FC<AudioCasterPlayerProps> = ({
 
         ctx.fillStyle = gradient;
         ctx.beginPath();
-        ctx.roundRect ? ctx.roundRect(x, y, barWidth, barHeight, 2) : ctx.rect(x, y, barWidth, barHeight);
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(x, y, barWidth, barHeight, 2);
+        } else {
+          ctx.rect(x, y, barWidth, barHeight);
+        }
         ctx.fill();
       }
 
