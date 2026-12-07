@@ -1,5 +1,7 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../../../common/guards/roles.guard';
 import {
   PredictiveTelemetryModelService,
   AutoregressiveForecast,
@@ -16,7 +18,9 @@ import {
 } from './canary-chaos-deadlock-detector.service';
 
 @ApiTags('sre-self-healing')
-@Controller('api/v1/sre/self-healing')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+@Controller('sre/self-healing')
 export class SelfHealingController {
   constructor(
     private readonly telemetryModel: PredictiveTelemetryModelService,
