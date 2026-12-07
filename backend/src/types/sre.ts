@@ -410,3 +410,117 @@ export interface SocketLatencyStatus {
   isDegraded: boolean;
   recommendation: string;
 }
+
+export interface CgroupMemoryStatus {
+  currentBytes: number;
+  maxBytes: number;
+  utilizationPercent: number;
+  oomRisk: 'low' | 'moderate' | 'critical';
+}
+
+export interface MemoryTuningDecision {
+  adjustedLimitBytes: number;
+  headroomAddedBytes: number;
+  actionTaken: 'expanded' | 'maintained';
+}
+
+export interface RumBeacon {
+  lcpMs: number;
+  fidMs: number;
+  clsScore: number;
+  route?: string;
+}
+
+export interface CoreWebVitalsReport {
+  sampleCount: number;
+  p75LcpMs: number;
+  p75FidMs: number;
+  p75ClsScore: number;
+  overallHealth: 'good' | 'needs_improvement' | 'poor';
+}
+
+export interface CertificateStatus {
+  expiresAt: number;
+  subject?: string;
+}
+
+export interface RenewalEvaluation {
+  needsRenewal: boolean;
+  daysRemaining: number;
+  triggerAcme: boolean;
+}
+
+export interface NodeAffinityRule {
+  podType: 'compiler' | 'database' | 'api';
+  disallowedNodeLabels: Record<string, string>;
+  requiredNodeLabels?: Record<string, string>;
+}
+
+export interface AffinityEvaluation {
+  allowed: boolean;
+  reason?: string;
+  targetNode: string;
+}
+
+export interface LogEvent {
+  timestamp: number;
+  level: 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+  message?: string;
+}
+
+export interface LogThrottleDecision {
+  shouldLog: boolean;
+  isThrottled: boolean;
+  activeRate: number;
+}
+
+export interface DirtyPageStats {
+  dirtyRatioPercent: number;
+}
+
+export interface PageCacheGovernanceDecision {
+  triggerSync: boolean;
+  throttleWriteback: boolean;
+  reason?: string;
+}
+
+export interface RateLimitMetrics {
+  requestCount: number;
+  historicalMean: number;
+  historicalStdDev: number;
+}
+
+export interface RateLimitAnomaly {
+  isAnomaly: boolean;
+  zScore: number;
+  severity: 'normal' | 'suspicious' | 'critical';
+}
+
+export interface SpanDependency {
+  parentService: string;
+  childService: string;
+}
+
+export interface TopologyGraph {
+  nodes: string[];
+  edges: Array<{ from: string; to: string; callCount: number }>;
+  hasCircularDependency: boolean;
+}
+
+export interface TcpPoolStats {
+  idleSockets: number;
+  maxAgeMs: number;
+}
+
+export interface RecycleDecision {
+  socketsToClose: number;
+  reclaimedPorts: number;
+}
+
+export interface DeploymentGateStatus {
+  schemaVersion: string;
+  expectedVersion: string;
+  replicasSynced: boolean;
+  canShiftTraffic: boolean;
+  reason?: string;
+}
