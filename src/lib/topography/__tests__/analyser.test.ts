@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
-import { analyzeSourceCode, computeCityLayout } from '../analyzer';
+import { analyzeSourceCode, computeCityLayout } from '../analyser';
 import { computeBlastRadius } from '@/components/topography/CodebaseTopography3D';
 
 describe('CodePulse 3D Topography Analyzer', () => {
