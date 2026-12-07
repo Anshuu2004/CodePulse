@@ -175,11 +175,18 @@ export default function RepositoriesPage() {
     });
   };
 
-  const handleShare = (repo: any, e: React.MouseEvent) => {
+  const handleShare = (repo: { name: string; stars: number; forks: number; url: string }, e: React.MouseEvent) => {
     e.stopPropagation();
     const text = `Check out my repository ${repo.name}! It has ${repo.stars} ⭐ and ${repo.forks} forks.`;
     const url = repo.url;
-    window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`, '_blank');
+    const shareWindow = window.open(
+      `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+    if (shareWindow) {
+      shareWindow.opener = null;
+    }
   };
 
   const getRankBadge = (r: any) => {
