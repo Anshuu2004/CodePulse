@@ -265,20 +265,38 @@ export class WebRtcBattleMesh {
     channel.onmessage = (event: MessageEvent) => {
       this.packetsReceived++;
 
-      // Handle binary FEC frames (ArrayBuffer or typed array)
-      if (event.data instanceof ArrayBuffer) {
-        this.fecTransport.handleIncomingRaw(new Uint8Array(event.data));
-        return;
-      } else if (ArrayBuffer.isView(event.data)) {
-        this.fecTransport.handleIncomingRaw(
-          new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength),
-        );
+      let payloadText: string;
+
+      // Handle binary frames (FEC frames or raw UTF-8 encoded JSON payloads, cross-realm safe)
+      const isRawArrayBuffer =
+        event.data instanceof ArrayBuffer ||
+        Object.prototype.toString.call(event.data) === '[object ArrayBuffer]';
+
+      if (isRawArrayBuffer || ArrayBuffer.isView(event.data)) {
+        const bytes = isRawArrayBuffer
+          ? new Uint8Array(event.data as ArrayBuffer)
+          : new Uint8Array(
+              (event.data as ArrayBufferView).buffer,
+              (event.data as ArrayBufferView).byteOffset,
+              (event.data as ArrayBufferView).byteLength,
+            );
+
+        const firstByte = bytes[0];
+        if (firstByte === 0x7b || firstByte === 0x5b) {
+          payloadText = new TextDecoder().decode(bytes);
+        } else {
+          this.fecTransport.handleIncomingRaw(bytes);
+          return;
+        }
+      } else if (typeof event.data === 'string') {
+        payloadText = event.data;
+      } else {
         return;
       }
 
-      // Handle string payloads (heartbeat pings / fallback frames)
+      // Handle string payloads (heartbeat pings / fallback / raw JSON frames)
       try {
-        const parsed = JSON.parse(event.data);
+        const parsed = JSON.parse(payloadText);
         if (parsed.type === '__ping__') {
           // Respond immediately with pong to calculate roundtrip RTT
           if (this.dataChannel && this.dataChannel.readyState === 'open') {

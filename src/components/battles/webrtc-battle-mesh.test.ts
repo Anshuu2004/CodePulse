@@ -10,8 +10,8 @@ class MockRTCDataChannel {
   public onopen: (() => void) | null = null;
   public onclose: (() => void) | null = null;
   public onerror: (() => void) | null = null;
-  public onmessage: ((event: { data: string }) => void) | null = null;
-  public sentData: string[] = [];
+  public onmessage: ((event: { data: string | ArrayBuffer | ArrayBufferView }) => void) | null = null;
+  public sentData: Array<string | ArrayBuffer | ArrayBufferView> = [];
 
   constructor(label: string, options: { ordered?: boolean; maxRetransmits?: number }) {
     this.label = label;
@@ -19,7 +19,7 @@ class MockRTCDataChannel {
     this.maxRetransmits = options.maxRetransmits ?? 0;
   }
 
-  send(data: string) {
+  send(data: string | ArrayBuffer | ArrayBufferView) {
     this.sentData.push(data);
   }
 
@@ -34,8 +34,34 @@ class MockRTCDataChannel {
   }
 
   simulateMessage(msg: any) {
-    this.onmessage?.({ data: typeof msg === 'string' ? msg : JSON.stringify(msg) });
+    const isArrayBuf =
+      msg instanceof ArrayBuffer ||
+      Object.prototype.toString.call(msg) === '[object ArrayBuffer]';
+    const data =
+      typeof msg === 'string' || isArrayBuf || ArrayBuffer.isView(msg)
+        ? msg
+        : JSON.stringify(msg);
+    this.onmessage?.({ data });
   }
+}
+
+function decodeChannelPayload(frame: string | ArrayBuffer | ArrayBufferView): any {
+  if (typeof frame === 'string') {
+    return JSON.parse(frame);
+  }
+  const isArrayBuf =
+    frame instanceof ArrayBuffer ||
+    Object.prototype.toString.call(frame) === '[object ArrayBuffer]';
+  const bytes = isArrayBuf
+    ? new Uint8Array(frame as ArrayBuffer)
+    : new Uint8Array(
+        (frame as ArrayBufferView).buffer,
+        (frame as ArrayBufferView).byteOffset,
+        (frame as ArrayBufferView).byteLength,
+      );
+  // Raw JSON starts with '{' (0x7b) or '[' (0x5b); otherwise skip 18-byte FEC header
+  const jsonBytes = bytes[0] === 0x7b || bytes[0] === 0x5b ? bytes : bytes.subarray(18);
+  return JSON.parse(new TextDecoder().decode(jsonBytes));
 }
 
 class MockRTCPeerConnection {
@@ -186,10 +212,24 @@ describe('WebRtcBattleMesh (#529)', () => {
 
       expect(sentDirect).toBe(true);
       expect(dc.sentData).toHaveLength(1);
-      const parsed = JSON.parse(dc.sentData[0]);
+      const parsed = decodeChannelPayload(dc.sentData[0]);
       expect(parsed.delta).toBe('const x = 10;');
       expect(parsed.cursorPosition).toBe(14);
       expect(parsed.p2pTimestamp).toBeDefined();
+
+      // Verify onmessage decodes binary FEC frames as well as UTF-8 ArrayBuffer JSON payloads
+      dc.simulateMessage(dc.sentData[0]);
+      expect(onKeystroke).toHaveBeenCalledWith(
+        expect.objectContaining({ delta: 'const x = 10;', cursorPosition: 14 }),
+      );
+
+      const rawBinaryJson = new TextEncoder().encode(
+        JSON.stringify({ delta: 'let y = 2;', cursorPosition: 10 }),
+      ).buffer;
+      dc.simulateMessage(rawBinaryJson);
+      expect(onKeystroke).toHaveBeenCalledWith(
+        expect.objectContaining({ delta: 'let y = 2;', cursorPosition: 10 }),
+      );
 
       // WebSocket relay should NOT have been invoked
       expect(signalingSend).not.toHaveBeenCalledWith('keystroke', expect.anything());
@@ -214,7 +254,9 @@ describe('WebRtcBattleMesh (#529)', () => {
       vi.advanceTimersByTime(1100);
 
       // Verify ping message sent over DataChannel
-      const pingMsg = dc.sentData.find((d) => d.includes('__ping__'));
+      const pingMsg = dc.sentData.find(
+        (d): d is string => typeof d === 'string' && d.includes('__ping__'),
+      );
       expect(pingMsg).toBeDefined();
 
       // Simulate pong return with 12ms latency
