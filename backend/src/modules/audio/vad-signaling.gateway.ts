@@ -10,6 +10,7 @@ import {
 import { Server, Socket } from 'socket.io';
 import { Logger } from '@nestjs/common';
 import { SpatialAudioService, SpatialAudioConfig } from './spatial-audio.service';
+import { WS_CORS_OPTIONS } from '../../common/config/ws-cors';
 
 export interface WebRtcSignalPayload {
   battleId: string;
@@ -20,9 +21,7 @@ export interface WebRtcSignalPayload {
 }
 
 @WebSocketGateway({
-  cors: {
-    origin: '*',
-  },
+  cors: WS_CORS_OPTIONS,
   namespace: '/audio',
 })
 export class VadSignalingGateway implements OnGatewayConnection, OnGatewayDisconnect {

@@ -7,6 +7,7 @@ import {
   OnGatewayDisconnect,
 } from '@nestjs/websockets';
 import { Injectable, Logger } from '@nestjs/common';
+import { WS_CORS_OPTIONS } from '../../common/config/ws-cors';
 
 export type AudioCodec = 'OPUS' | 'PCM16';
 export type RealtimeProvider = 'GEMINI_LIVE' | 'OPENAI_REALTIME';
@@ -68,7 +69,7 @@ export interface VoiceSessionState {
 @Injectable()
 @WebSocketGateway({
   namespace: '/voice-code-assistant',
-  cors: { origin: '*' },
+  cors: WS_CORS_OPTIONS,
 })
 export class VoiceCodeAssistantGateway implements OnGatewayDisconnect {
   private readonly logger = new Logger(VoiceCodeAssistantGateway.name);
