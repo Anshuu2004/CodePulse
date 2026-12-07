@@ -56,18 +56,18 @@ export class YjsBattleSyncDocument {
     if (initialText) {
       let prevId: string | null = null;
       for (let i = 0; i < initialText.length; i++) {
-        const clock = ++this.vectorClock[localClientId];
-        const id = `${localClientId}_${clock}`;
+        const id = `init_${i + 1}`;
         this.chars.push({
           id,
           char: initialText[i],
           originId: prevId,
           deleted: false,
-          clock,
-          clientId: localClientId,
+          clock: 0,
+          clientId: 'init',
         });
         prevId = id;
       }
+      this.vectorClock[localClientId] = initialText.length;
     }
   }
 
@@ -167,12 +167,17 @@ export class YjsBattleSyncDocument {
       } else if (op.type === 'insert') {
         if (this.chars.some((c) => c.id === op.id)) continue; // Idempotent
 
+        const separatorIdx = op.id.lastIndexOf('_');
+        const parsedClock =
+          separatorIdx >= 0 ? Number(op.id.slice(separatorIdx + 1)) : NaN;
+        const opClock = Number.isFinite(parsedClock) ? parsedClock : batch.clock;
+
         const newNode: CrdtChar = {
           id: op.id,
           char: op.char || '',
           originId: op.originId || null,
           deleted: false,
-          clock: batch.clock,
+          clock: opClock,
           clientId: batch.clientId,
         };
 
@@ -182,14 +187,27 @@ export class YjsBattleSyncDocument {
           insertIdx = originIdx >= 0 ? originIdx + 1 : this.chars.length;
         }
 
-        // Deterministic tie-breaking for concurrent insertions at the same origin:
-        // Order by clientId string comparison so both clients converge to identical state
-        while (
-          insertIdx < this.chars.length &&
-          this.chars[insertIdx].originId === op.originId &&
-          this.chars[insertIdx].clientId > batch.clientId
-        ) {
-          insertIdx++;
+        // Deterministic RGA tie-breaking for concurrent insertions at the same origin:
+        // Order higher (clock, clientId) siblings first and skip over skipped siblings' subtrees
+        const skippedSubtreeIds = new Set<string>();
+        while (insertIdx < this.chars.length) {
+          const existing = this.chars[insertIdx];
+          if (existing.originId === op.originId) {
+            const existingIsBefore =
+              existing.clock !== newNode.clock
+                ? existing.clock > newNode.clock
+                : existing.clientId > newNode.clientId;
+            if (!existingIsBefore) {
+              break;
+            }
+            skippedSubtreeIds.add(existing.id);
+            insertIdx++;
+          } else if (existing.originId && skippedSubtreeIds.has(existing.originId)) {
+            skippedSubtreeIds.add(existing.id);
+            insertIdx++;
+          } else {
+            break;
+          }
         }
 
         this.chars.splice(insertIdx, 0, newNode);
