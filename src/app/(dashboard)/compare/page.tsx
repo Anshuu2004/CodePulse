@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, Suspense, type ComponentType } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense, type ComponentType } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
@@ -44,7 +44,7 @@ interface DevData {
   location?: string;
   joinedAt?: string;
   score: number;
-  persona: { title: string; icon?: any; iconName?: string; type: string };
+  persona: { title: string; icon?: ComponentType<{ className?: string }>; iconName?: string; type: string };
   habit: { title: string; iconName: string };
   globalRank: { title: string; percentile: number; color: string };
   frameworks: Record<string, number>;
@@ -237,13 +237,41 @@ function ProfileCard({ dev, isWinner }: { dev: DevData; isWinner: boolean }) {
   );
 }
 
+function readStoredComparisons(): { u1: string; u2: string }[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored && stored.trim() !== "" && stored !== "undefined") {
+      return JSON.parse(stored);
+    }
+  } catch (e) {
+    console.error("Local storage error:", e);
+    localStorage.removeItem(STORAGE_KEY);
+  }
+  return [];
+}
+
+function readStoredGithubToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return localStorage.getItem("codepulse_github_token") || "";
+  } catch {
+    return "";
+  }
+}
+
 function CompareDashboard() {
-  const { data: currentUser, isLoading: loadingUser } = useCurrentUser();
+  const { data: currentUser } = useCurrentUser();
   const searchParams = useSearchParams();
-  const router = useRouter();
-  
-  const [search1, setSearch1] = useState("");
-  const [search2, setSearch2] = useState("");
+  useRouter();
+
+  const initialQ1 =
+    searchParams.get("user1") || searchParams.get("dev1") || searchParams.get("u1") || "";
+  const initialQ2 =
+    searchParams.get("user2") || searchParams.get("dev2") || searchParams.get("u2") || "";
+
+  const [search1Input, setSearch1Input] = useState<string | null>(null);
+  const [search2, setSearch2] = useState(initialQ2);
   
   const [dev1, setDev1] = useState<DevData | null>(null);
   const [dev2, setDev2] = useState<DevData | null>(null);
@@ -260,25 +288,17 @@ function CompareDashboard() {
   
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
-  const [recentComparisons, setRecentComparisons] = useState<{u1: string, u2: string}[]>([]);
-  const [githubToken, setGithubToken] = useState("");
+  const [recentComparisons, setRecentComparisons] = useState<{u1: string, u2: string}[]>(readStoredComparisons);
+  const [githubToken, setGithubToken] = useState(readStoredGithubToken);
   const [showTokenInput, setShowTokenInput] = useState(false);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isRadarExportOpen, setIsRadarExportOpen] = useState(false);
-  
-  // Load recent comparisons from local storage
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored && stored.trim() !== "" && stored !== "undefined") {
-        setRecentComparisons(JSON.parse(stored));
-      }
-      const token = localStorage.getItem("codepulse_github_token");
-      if (token) setGithubToken(token);
-    } catch (e) {
-      console.error("Local storage error:", e);
-      localStorage.removeItem(STORAGE_KEY);
-    }
+  const autoComparedKeyRef = useRef<string | null>(null);
+
+  const search1 =
+    search1Input ?? (initialQ1 || (!dev1 ? currentUser?.username ?? "" : ""));
+  const setSearch1 = useCallback((value: string) => {
+    setSearch1Input(value);
   }, []);
 
   const saveToken = (token: string) => {
@@ -288,14 +308,14 @@ function CompareDashboard() {
   };
 
   // Sync to local storage
-  const saveRecent = (u1: string, u2: string) => {
+  const saveRecent = useCallback((u1: string, u2: string) => {
     setRecentComparisons(prev => {
       const filtered = prev.filter(p => !(p.u1 === u1 && p.u2 === u2));
       const next = [{u1, u2}, ...filtered].slice(0, 5);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       return next;
     });
-  };
+  }, []);
 
   const clearRecent = () => {
     setRecentComparisons([]);
@@ -310,26 +330,7 @@ function CompareDashboard() {
     });
   };
 
-  // Check URL params
-  useEffect(() => {
-    const q1 = searchParams.get('user1') || searchParams.get('dev1') || searchParams.get('u1');
-    const q2 = searchParams.get('user2') || searchParams.get('dev2') || searchParams.get('u2');
-    
-    if (q1 && q2 && !dev1 && !dev2 && !isLoading) {
-      setSearch1(q1);
-      setSearch2(q2);
-      handleCompare(q1, q2);
-    }
-  }, [searchParams]);
-
-  // Pre-fill user1 if current user is available and empty
-  useEffect(() => {
-    if (currentUser && !search1 && !dev1 && !searchParams.get('dev1')) {
-      setSearch1(currentUser.username);
-    }
-  }, [currentUser, search1, dev1, searchParams]);
-
-  const fetchDevData = async (username: string, forceRefresh = false): Promise<DevData | null> => {
+  const fetchDevData = useCallback(async (username: string, forceRefresh = false): Promise<DevData | null> => {
     if (!username) return null;
     try {
       const fetchUrl = `/api/github/developer?username=${username}${forceRefresh ? '&force=true' : ''}`;
@@ -345,8 +346,9 @@ function CompareDashboard() {
       console.error(e);
       return null;
     }
-  };
-  const handleCompare = async (u1: string, u2: string, forceRefresh = false) => {
+  }, [githubToken]);
+
+  const handleCompare = useCallback(async (u1: string, u2: string, forceRefresh = false) => {
     const q1 = u1.trim();
     const q2 = u2.trim();
     if (!q1 || !q2) return;
@@ -379,7 +381,19 @@ function CompareDashboard() {
       });
     }
     setIsLoading(false);
-  };
+  }, [fetchDevData, saveRecent, searchParams, setSearch1]);
+
+  // Trigger initial comparison from URL query params
+  useEffect(() => {
+    const q1 = searchParams.get('user1') || searchParams.get('dev1') || searchParams.get('u1');
+    const q2 = searchParams.get('user2') || searchParams.get('dev2') || searchParams.get('u2');
+    const compareKey = q1 && q2 ? `${q1}:${q2}` : null;
+
+    if (q1 && q2 && !dev1 && !dev2 && !isLoading && autoComparedKeyRef.current !== compareKey) {
+      autoComparedKeyRef.current = compareKey;
+      void Promise.resolve().then(() => handleCompare(q1, q2));
+    }
+  }, [searchParams, dev1, dev2, isLoading, handleCompare]);
 
   const handleSwap = () => {
     if (!search1 && !search2 && !dev1 && !dev2) return;

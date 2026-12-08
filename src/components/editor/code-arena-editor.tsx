@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useCallback, useEffect } from "react";
+import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -111,17 +111,26 @@ export function CodeArenaEditor({
   const [activeTab, setActiveTab] = useState<"editor" | "output">("editor");
   const [output, setOutput] = useState<string>("");
   const [isCopied, setIsCopied] = useState<boolean>(false);
-  const [diagnostics, setDiagnostics] = useState<SyntaxDiagnostic[]>([]);
+  const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    return () => {
+      if (copyTimeoutRef.current) {
+        clearTimeout(copyTimeoutRef.current);
+        copyTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  const diagnostics = useMemo<SyntaxDiagnostic[]>(() => {
     try {
       const res = treeSitterEngine.parse(
         code,
         (language.toLowerCase() as SupportedLanguage) || "go",
       );
-      setDiagnostics(res.diagnostics);
+      return res.diagnostics;
     } catch {
-      // ignore
+      return [];
     }
   }, [code, language]);
 
@@ -154,7 +163,6 @@ export function CodeArenaEditor({
             .trim() + "\n";
         setCode(formatted);
         onCodeChange?.(formatted);
-        setDiagnostics([]);
         toast.success("Formatted with gofmt standard!");
       } else {
         const formatted =
@@ -165,7 +173,6 @@ export function CodeArenaEditor({
             .trim() + "\n";
         setCode(formatted);
         onCodeChange?.(formatted);
-        setDiagnostics([]);
         toast.success("Formatted with Prettier standard!");
       }
     } catch {
@@ -174,10 +181,17 @@ export function CodeArenaEditor({
   }, [code, language, onCodeChange]);
 
   const handleCopyCode = useCallback(() => {
-    navigator.clipboard.writeText(code);
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      toast.error("Clipboard unavailable in this environment");
+      return;
+    }
+    void navigator.clipboard.writeText(code);
     setIsCopied(true);
     toast.success("Code copied to clipboard!");
-    setTimeout(() => setIsCopied(false), 2000);
+    if (copyTimeoutRef.current) {
+      clearTimeout(copyTimeoutRef.current);
+    }
+    copyTimeoutRef.current = setTimeout(() => setIsCopied(false), 2000);
   }, [code]);
 
   const handleRun = useCallback(() => {

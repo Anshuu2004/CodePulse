@@ -5,7 +5,10 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../../modules/auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../guards/roles.guard';
 import { EventLoopWatchdogService } from './event-loop-watchdog.service';
 import type {
   EventLoopLagStatus,
@@ -13,6 +16,8 @@ import type {
 } from './event-loop.types';
 import { TaskSharderService } from './task-sharder.service';
 
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller('performance/event-loop')
 export class EventLoopWatchdogController {
   constructor(

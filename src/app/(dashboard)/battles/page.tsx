@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 import { Volume2, VolumeX, Swords } from "lucide-react";
@@ -14,40 +14,62 @@ import { BattleQueueDialog } from "@/components/battles/battle-queue-dialog";
 import { useCurrentUser } from "@/hooks/api/use-auth";
 import { Button } from "@/components/ui/button";
 import { BotSelector } from "@/components/battles/bot-selector";
-import { BOT_ARCHETYPES, BotArchetype, botToDevData } from "@/lib/bot-archetypes";
+import { type BotArchetype, type BotDevData, botToDevData } from "@/lib/bot-archetypes";
 
 type BattlePhase = "SETUP" | "INTRO" | "ROUNDS" | "REPORT";
 
+type BattlePlayerStats = BotDevData["stats"];
+type BattlePlayerData = BotDevData;
+
+function readInitialUrlBattleParams(): { p1: string; opponent: string; battleType: string } {
+  if (typeof window === "undefined") {
+    return { p1: "", opponent: "", battleType: "Overall Battle" };
+  }
+  const params = new URLSearchParams(window.location.search);
+  return {
+    p1: params.get("p1")?.trim() || "",
+    opponent: (params.get("p2") || params.get("opponent") || params.get("vs"))?.trim() || "",
+    battleType: params.get("type")?.trim() || "Overall Battle",
+  };
+}
+
 export default function BattlesPage() {
-  const { data: currentUser } = useCurrentUser();
+  const { data: currentUser, isLoading: isCurrentUserLoading } = useCurrentUser();
   const [phase, setPhase] = useState<BattlePhase>("SETUP");
-  const [ghostBattleData, setGhostBattleData] = useState<{ p1: any; p2: any; battleType: string; selectedBot?: BotArchetype } | null>(null);
+  const [ghostBattleData, setGhostBattleData] = useState<{
+    p1: BattlePlayerData;
+    p2: BattlePlayerData;
+    battleType: string;
+    selectedBot?: BotArchetype;
+  } | null>(null);
   const [setupUsernames, setSetupUsernames] = useState<{ p1: string; p2: string; battleType: string } | null>(null);
   const [selectedBot, setSelectedBot] = useState<BotArchetype | null>(null);
-  const [initialP1, setInitialP1] = useState("");
-  const [initialP2, setInitialP2] = useState("");
   const [isIntroFinished, setIsIntroFinished] = useState(false);
-  const [battleHistory, setBattleHistory] = useState<HistoricalBattle[]>([]);
+  const [battleHistory, setBattleHistory] = useState<HistoricalBattle[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const saved = localStorage.getItem("devbattle_battle_history");
+      return saved ? (JSON.parse(saved) as HistoricalBattle[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [focusSetupOnReturn, setFocusSetupOnReturn] = useState(false);
+  const urlBattleStartedRef = useRef(false);
 
-  // Load history from localStorage
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const saved = localStorage.getItem("devbattle_battle_history");
-        if (saved) {
-          setBattleHistory(JSON.parse(saved));
-        }
-      } catch (e) {
-        console.error("Failed to load battle history:", e);
-      }
-    }
-  }, []);
+  const urlParams = readInitialUrlBattleParams();
+  const initialP1 = urlParams.p1 || currentUser?.username || "";
+  const initialP2 = urlParams.opponent;
 
-  const saveBattleToHistory = (p1: any, p2: any, battleType: string, selectedBot?: BotArchetype) => {
+  const saveBattleToHistory = (
+    p1: BattlePlayerData,
+    p2: BattlePlayerData,
+    battleType: string,
+    bot?: BotArchetype,
+  ) => {
     try {
-      const calc = (s: any) =>
+      const calc = (s?: BattlePlayerStats) =>
         (s?.totalCommits || 0) * 1 +
         (s?.totalPRs || 0) * 5 +
         (s?.totalStars || 0) * 10 +
@@ -60,8 +82,8 @@ export default function BattlesPage() {
       let xpChange = Math.abs(Math.round((p1Score - p2Score) * 0.15)) + 15;
 
       // Winning against a harder AI bot awards scaled XP
-      if (battleType === "AI Battle" && selectedBot) {
-        xpChange = Math.round(xpChange * selectedBot.xpMultiplier);
+      if (battleType === "AI Battle" && bot) {
+        xpChange = Math.round(xpChange * bot.xpMultiplier);
       }
 
       const newRecord: HistoricalBattle = {
@@ -88,21 +110,6 @@ export default function BattlesPage() {
     }
   };
 
-  // Read URL query parameters (e.g. /battles?p2=<username>)
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const p2 = params.get("p2") || params.get("opponent") || params.get("vs");
-      const p1 = params.get("p1") || currentUser?.username || "code-with-abhi-i5";
-      if (p2) {
-        setInitialP2(p2);
-      }
-      if (p1) {
-        setInitialP1(p1);
-      }
-    }
-  }, [currentUser]);
-
   // Global sound effects mute toggle
   const [isMuted, setIsMuted] = useState<boolean>(() => {
     if (typeof window !== "undefined") {
@@ -125,82 +132,85 @@ export default function BattlesPage() {
     });
   }, []);
 
-  const startGhostBattle = useCallback(async (p1: string, p2: string, battleType: string, selectedBot?: BotArchetype) => {
+  const startGhostBattle = useCallback(async (p1: string, p2: string, battleType: string, bot?: BotArchetype) => {
     setSetupUsernames({ p1, p2, battleType });
     setIsIntroFinished(false);
     setPhase("INTRO");
 
     try {
-      let p1Data: any;
-      let p2Data: any;
+      let p1Data: BattlePlayerData;
+      let p2Data: BattlePlayerData;
 
-      if (battleType === "AI Battle" && selectedBot) {
-        const res1 = await fetch(`/api/github/developer?username=${p1}`);
+      if (battleType === "AI Battle" && bot) {
+        const res1 = await fetch(`/api/github/developer?username=${encodeURIComponent(p1)}`);
         if (!res1.ok) {
           throw new Error("Could not find the GitHub user.");
         }
-        p1Data = await res1.json();
-        p2Data = botToDevData(selectedBot);
+        p1Data = (await res1.json()) as BattlePlayerData;
+        p2Data = botToDevData(bot) as unknown as BattlePlayerData;
       } else {
         const [res1, res2] = await Promise.all([
-          fetch(`/api/github/developer?username=${p1}`),
-          fetch(`/api/github/developer?username=${p2}`),
+          fetch(`/api/github/developer?username=${encodeURIComponent(p1)}`),
+          fetch(`/api/github/developer?username=${encodeURIComponent(p2)}`),
         ]);
 
         if (!res1.ok || !res2.ok) {
           throw new Error("Could not find one or both GitHub users.");
         }
 
-        p1Data = await res1.json();
-        p2Data = await res2.json();
+        p1Data = (await res1.json()) as BattlePlayerData;
+        p2Data = (await res2.json()) as BattlePlayerData;
       }
 
-      setGhostBattleData({ p1: p1Data, p2: p2Data, battleType, selectedBot: battleType === "AI Battle" ? selectedBot : undefined });
-    } catch (err: any) {
-      toast.error(err.message || "Failed to initiate battle.");
+      setGhostBattleData({
+        p1: p1Data,
+        p2: p2Data,
+        battleType,
+        selectedBot: battleType === "AI Battle" ? bot : undefined,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to initiate battle.";
+      toast.error(message);
       setPhase("SETUP");
     }
   }, []);
 
-  // Deep-linking / Quick Battle trigger from Command Palette or URL params
+  // Consolidated deep-link / shared battle URL initialization effect
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const opponent = params.get("p2") || params.get("opponent") || params.get("vs");
-      const p1 = params.get("p1") || currentUser?.username || "code-with-abhi-i5";
-      const battleType = params.get("type") || "Overall Battle";
-
-      if (opponent) {
-        startGhostBattle(p1, opponent, battleType);
-      }
+    if (urlBattleStartedRef.current || phase !== "SETUP") {
+      return;
     }
-  }, [currentUser]);
+    const { p1: explicitP1, opponent, battleType } = readInitialUrlBattleParams();
+    if (!opponent) {
+      return;
+    }
+    if (!explicitP1 && isCurrentUserLoading) {
+      return;
+    }
+    const resolvedP1 = explicitP1 || currentUser?.username;
+    if (!resolvedP1) {
+      return;
+    }
+
+    urlBattleStartedRef.current = true;
+    const timer = window.setTimeout(() => {
+      if (explicitP1) {
+        toast.info(`Loading shared battle: ${resolvedP1} vs ${opponent}`, {
+          description: "Initiating live developer metrics comparison...",
+        });
+      }
+      void startGhostBattle(resolvedP1, opponent, battleType);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, [currentUser?.username, isCurrentUserLoading, phase, startGhostBattle]);
 
   const handleIntroComplete = () => {
     setIsIntroFinished(true);
   };
 
-  // Support shared battle links: /battles?p1=user1&p2=user2
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const p1 = params.get("p1");
-      const p2 = params.get("p2");
-      if (p1 && p2 && phase === "SETUP") {
-        toast.info(`Loading shared battle: ${p1} vs ${p2}`, {
-          description: "Initiating live developer metrics comparison...",
-        });
-        startGhostBattle(p1, p2, "Overall Battle");
-      }
-    }
-  }, [startGhostBattle]);
-
-  // Transition to ROUNDS only when BOTH intro animation finished AND data loaded
-  useEffect(() => {
-    if (phase === "INTRO" && isIntroFinished && ghostBattleData) {
-      setPhase("ROUNDS");
-    }
-  }, [phase, isIntroFinished, ghostBattleData]);
+  const effectivePhase: BattlePhase =
+    phase === "INTRO" && isIntroFinished && ghostBattleData ? "ROUNDS" : phase;
 
   return (
     <div className="w-full relative min-h-[calc(100vh-80px)]">
@@ -242,8 +252,8 @@ export default function BattlesPage() {
         </button>
       </div>
 
-      <AnimatePresence mode="wait">
-        {phase === "SETUP" && (
+      <AnimatePresence initial={false}>
+        {effectivePhase === "SETUP" && (
           <motion.div
             key="setup"
             initial={{ opacity: 0 }}
@@ -287,7 +297,7 @@ export default function BattlesPage() {
           </motion.div>
         )}
 
-        {phase === "INTRO" && setupUsernames && !isIntroFinished && (
+        {effectivePhase === "INTRO" && setupUsernames && !isIntroFinished && (
           <BattleIntro
             key="intro"
             p1Username={setupUsernames.p1}
@@ -298,7 +308,7 @@ export default function BattlesPage() {
           />
         )}
 
-        {phase === "INTRO" && setupUsernames && isIntroFinished && !ghostBattleData && (
+        {effectivePhase === "INTRO" && setupUsernames && isIntroFinished && !ghostBattleData && (
           <motion.div
             key="matchmaking-skeleton"
             initial={{ opacity: 0, scale: 0.98 }}
@@ -314,7 +324,7 @@ export default function BattlesPage() {
           </motion.div>
         )}
 
-        {phase === "ROUNDS" && ghostBattleData && (
+        {effectivePhase === "ROUNDS" && ghostBattleData && (
           <motion.div
             key="rounds"
             initial={{ opacity: 0, scale: 0.95 }}
@@ -336,7 +346,7 @@ export default function BattlesPage() {
           </motion.div>
         )}
 
-        {phase === "REPORT" && ghostBattleData && (
+        {effectivePhase === "REPORT" && ghostBattleData && (
           <motion.div
             key="report"
             initial={{ opacity: 0, y: 50 }}
@@ -368,8 +378,12 @@ export default function BattlesPage() {
         currentUser={currentUser}
         onMatchFound={(opponent) => {
           setIsQueueOpen(false);
+          if (!currentUser?.username) {
+            toast.error("Sign in to launch a quick match.");
+            return;
+          }
           startGhostBattle(
-            currentUser?.username || "currentdev",
+            currentUser.username,
             opponent.username,
             "overall"
           );

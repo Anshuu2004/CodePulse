@@ -1,41 +1,27 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { ZombiePrunerService } from './zombie-pruner.service';
 
-class ZombiePrunerService {
-  constructor() {
-    this.sessions = new Map();
-    this.TIMEOUT_MS = 45000;
-  }
+describe('ZombiePrunerService (#7533)', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
 
-  registerPing(socketId, customTime = Date.now()) {
-    this.sessions.set(socketId, { socketId, lastPingAt: customTime, missedPings: 0, isHealthy: true });
-  }
+  afterEach(() => {
+    jest.useRealTimers();
+  });
 
-  pruneOrphanedSockets(currentTime = Date.now()) {
-    const pruned = [];
-    for (const [socketId, session] of this.sessions.entries()) {
-      if (currentTime - session.lastPingAt > this.TIMEOUT_MS) {
-        pruned.push(socketId);
-        this.sessions.delete(socketId);
-      }
-    }
-    return pruned;
-  }
+  it('tracks active socket heartbeats and prunes orphaned sockets past 45s timeout', () => {
+    const pruner = new ZombiePrunerService();
 
-  getActiveSessionCount() {
-    return this.sessions.size;
-  }
-}
+    jest.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    pruner.registerPing('sock-zombie');
 
-test('ZombiePrunerService: reaps orphaned sockets after 45s of missed keepalive pings', () => {
-  const pruner = new ZombiePrunerService();
-  const now = Date.now();
-  pruner.registerPing('sock-healthy', now);
-  pruner.registerPing('sock-zombie', now - 50000); // 50 seconds old
+    jest.advanceTimersByTime(50_000);
+    pruner.registerPing('sock-healthy');
 
-  assert.equal(pruner.getActiveSessionCount(), 2);
-  const pruned = pruner.pruneOrphanedSockets(now);
+    expect(pruner.getActiveSessionCount()).toBe(2);
 
-  assert.deepEqual(pruned, ['sock-zombie']);
-  assert.equal(pruner.getActiveSessionCount(), 1);
+    const pruned = pruner.pruneOrphanedSockets();
+    expect(pruned).toEqual(['sock-zombie']);
+    expect(pruner.getActiveSessionCount()).toBe(1);
+  });
 });

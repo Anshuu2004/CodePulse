@@ -70,7 +70,7 @@ export function BattleRounds({ player1, player2, battleType, onComplete, isMuted
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [currentRoundIndex, onComplete]);
+  }, [currentRoundIndex, onComplete, ROUNDS.length]);
 
   useEffect(() => {
     if (currentRoundIndex < ROUNDS.length && !isMuted) audioManager.playCountdownTick();

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { Volume2, VolumeX, Sliders } from "lucide-react";
 import {
   SfxEventId,
@@ -18,47 +18,48 @@ export const SoundSettings: React.FC<SoundSettingsProps> = ({
   synthesizer,
   onConfigChange,
 }) => {
-  const synthRef = useRef<SfxSynthesizer>(synthesizer ?? new SfxSynthesizer());
-  const [config, setConfig] = useState(synthRef.current.getConfig());
+  const [defaultSynth] = useState<SfxSynthesizer>(() => synthesizer ?? new SfxSynthesizer());
+  const activeSynth = synthesizer ?? defaultSynth;
+  const [config, setConfig] = useState(() => activeSynth.getConfig());
 
   const syncConfig = () => {
-    const next = synthRef.current.getConfig();
+    const next = activeSynth.getConfig();
     setConfig(next);
     onConfigChange?.(next);
   };
 
   const handlePackSelect = async (packId: SoundPackId) => {
-    await synthRef.current.unlockFromUserGesture();
-    synthRef.current.setPack(packId);
-    synthRef.current.playTestPassed();
+    await activeSynth.unlockFromUserGesture();
+    activeSynth.setPack(packId);
+    activeSynth.playTestPassed();
     syncConfig();
   };
 
   const handleMasterVolume = async (val: number) => {
-    await synthRef.current.unlockFromUserGesture();
-    synthRef.current.setMasterVolume(val);
+    await activeSynth.unlockFromUserGesture();
+    activeSynth.setMasterVolume(val);
     syncConfig();
   };
 
   const handleSfxVolume = async (val: number) => {
-    await synthRef.current.unlockFromUserGesture();
-    synthRef.current.setSfxVolume(val);
+    await activeSynth.unlockFromUserGesture();
+    activeSynth.setSfxVolume(val);
     syncConfig();
   };
 
   const handleToggleMute = async () => {
-    await synthRef.current.unlockFromUserGesture();
-    synthRef.current.setMuted(!config.isMuted);
+    await activeSynth.unlockFromUserGesture();
+    activeSynth.setMuted(!config.isMuted);
     syncConfig();
   };
 
   const handlePreviewEffect = async (effect: SfxEventId) => {
-    await synthRef.current.unlockFromUserGesture();
-    if (effect === "keystroke") synthRef.current.playKeystroke();
-    else if (effect === "compile-error") synthRef.current.playCompileError();
-    else if (effect === "test-passed") synthRef.current.playTestPassed();
-    else if (effect === "combo-streak") synthRef.current.playComboStreak(4);
-    else if (effect === "victory-fanfare") synthRef.current.playVictoryFanfare();
+    await activeSynth.unlockFromUserGesture();
+    if (effect === "keystroke") activeSynth.playKeystroke();
+    else if (effect === "compile-error") activeSynth.playCompileError();
+    else if (effect === "test-passed") activeSynth.playTestPassed();
+    else if (effect === "combo-streak") activeSynth.playComboStreak(4);
+    else if (effect === "victory-fanfare") activeSynth.playVictoryFanfare();
     syncConfig();
   };
 

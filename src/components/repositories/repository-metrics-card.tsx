@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import {
   GitCommit,
   GitPullRequest,
@@ -171,6 +171,8 @@ export function RepositoryMetricsCard({
     });
   }, [radarDimensions]);
 
+  const shouldReduceMotion = useReducedMotion();
+
   return (
     <div
       data-testid="repository-metrics-card"
@@ -236,13 +238,13 @@ export function RepositoryMetricsCard({
         </div>
       </div>
 
-      <AnimatePresence mode="wait">
+      <AnimatePresence initial={false}>
         {activeTab === "overview" && (
           <motion.div
             key="overview"
-            initial={{ opacity: 0, y: 6 }}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
             className="space-y-6"
           >
             {/* Grid of Key Metrics */}
@@ -363,9 +365,9 @@ export function RepositoryMetricsCard({
         {activeTab === "dora" && (
           <motion.div
             key="dora"
-            initial={{ opacity: 0, y: 6 }}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
             className="space-y-4"
             data-testid="dora-metrics-section"
           >
@@ -486,9 +488,9 @@ export function RepositoryMetricsCard({
         {activeTab === "radar" && (
           <motion.div
             key="radar"
-            initial={{ opacity: 0, y: 6 }}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
             className="space-y-4"
             data-testid="tech-radar-section"
           >
@@ -548,6 +550,7 @@ export function RepositoryMetricsCard({
                     const r = (axis.score / 100) * 75;
                     const px = 100 + r * Math.cos(angle);
                     const py = 100 + r * Math.sin(angle);
+
                     return (
                       <circle
                         key={i}

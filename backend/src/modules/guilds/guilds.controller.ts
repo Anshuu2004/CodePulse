@@ -1,6 +1,7 @@
-import { Controller, Post, Get, Patch, Delete, Param, Body, UseGuards, Req } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Delete, Param, Body, Query, Optional, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { GuildsService } from './guilds.service';
+import { GuildBattlesService } from './guild-battles.service';
 import { TerritoryConquestService } from './territory-conquest.service';
 import { CreateGuildDto, UpdateMemberRoleDto } from './dto/guilds.dto';
 
@@ -9,8 +10,24 @@ import { CreateGuildDto, UpdateMemberRoleDto } from './dto/guilds.dto';
 export class GuildsController {
   constructor(
     private readonly guildsService: GuildsService,
-    private readonly territoryConquest?: TerritoryConquestService,
+    @Optional() private readonly territoryConquest?: TerritoryConquestService,
+    @Optional() private readonly guildBattles?: GuildBattlesService,
   ) {}
+
+  @Get('leaderboard')
+  @ApiOperation({ summary: 'Get persisted developer guild leaderboard rankings' })
+  async getLeaderboard(@Query('limit') limit?: string) {
+    if (!this.guildBattles) return [];
+    const parsedLimit = limit ? parseInt(limit, 10) : 20;
+    return this.guildBattles.getGuildLeaderboard(Number.isFinite(parsedLimit) ? parsedLimit : 20);
+  }
+
+  @Get('matchups/featured')
+  @ApiOperation({ summary: 'Get live featured GvG matchup from top persisted guilds' })
+  async getFeaturedMatchup() {
+    if (!this.guildBattles) return null;
+    return this.guildBattles.getFeaturedMatchup();
+  }
 
   @Post()
   @ApiBearerAuth()

@@ -15,6 +15,7 @@ import {
   exportOpenApi31SpecToFile,
 } from './openapi/openapi-31.builder';
 import { TraceInterceptor } from './common/interceptors/trace.interceptor';
+import { isAllowedHttpOrigin } from './common/config/http-cors';
 
 async function bootstrap() {
   const isSpecExportOnly = process.env.OPENAPI_EXPORT_ONLY === 'true';
@@ -41,28 +42,12 @@ async function bootstrap() {
   });
 
   // Hardened CORS Configuration
-  const allowedOrigins = [
-    'https://code-pulse-three.vercel.app',
-    'http://localhost:3000',
-    'http://localhost:3001',
-    process.env.FRONTEND_URL,
-  ].filter(Boolean) as string[];
-
   app.enableCors({
     origin: (
       origin: string | undefined,
       callback: (err: Error | null, allow?: boolean) => void,
     ) => {
-      if (!origin) return callback(null, true);
-      if (
-        allowedOrigins.includes(origin) ||
-        origin === 'https://code-pulse-three.vercel.app' ||
-        /^https:\/\/code-pulse(-[a-zA-Z0-9-]+)?\.vercel\.app$/.test(origin) ||
-        /^http:\/\/localhost:\d+$/.test(origin)
-      ) {
-        return callback(null, true);
-      }
-      return callback(null, false);
+      return callback(null, isAllowedHttpOrigin(origin));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

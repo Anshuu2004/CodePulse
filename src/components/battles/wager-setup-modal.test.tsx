@@ -84,6 +84,13 @@ describe("WagerSetupModal Component - PulseBits XP Staking Slider & Odds Calcula
     expect(confirmButton).toBeDisabled();
   });
 
+  it("shows insufficient XP warning and disables confirm when userAvailableXp is below minWager", () => {
+    render(<WagerSetupModal {...defaultProps} userAvailableXp={10} minWager={25} />);
+
+    expect(screen.getByTestId("insufficient-xp-warning")).toBeInTheDocument();
+    expect(screen.getByTestId("confirm-wager-button")).toBeDisabled();
+  });
+
   it("calls onConfirmWager and onClose upon valid confirmation", () => {
     const onConfirmWager = vi.fn();
     const onClose = vi.fn();

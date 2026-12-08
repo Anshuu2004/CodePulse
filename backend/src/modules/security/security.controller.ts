@@ -9,7 +9,10 @@ import {
   Query,
   Res,
   Optional,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../../common/guards/roles.guard';
 import type { Response } from 'express';
 import { ApiOperation, ApiResponse, ApiTags, ApiParam, ApiBody } from '@nestjs/swagger';
 import { TyposquatScannerService } from './typosquat-scanner.service';
@@ -36,6 +39,7 @@ import {
 } from './dto/scan-package.dto';
 
 @ApiTags('security')
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('security')
 export class SecurityController {
   constructor(
@@ -46,6 +50,7 @@ export class SecurityController {
   ) {}
 
   @Post('scan-dependencies')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Scan dependency manifest for typo-squatting, homoglyphs, and dependency confusion attacks',
@@ -65,6 +70,7 @@ export class SecurityController {
   }
 
   @Post('scan-package')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Scan a single package dependency for typosquatting and confusion risk',
@@ -88,6 +94,7 @@ export class SecurityController {
   // ==========================================
 
   @Post('mpc/init')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Initialize MPC threshold vault secret, split into N shares with threshold K (#547)',
@@ -97,6 +104,7 @@ export class SecurityController {
   }
 
   @Post('mpc/reconstruct')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Reconstruct MPC secret in ephemeral memory from threshold K valid shares (#547)',
@@ -106,6 +114,7 @@ export class SecurityController {
   }
 
   @Post('mpc/rotate')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Rotate MPC secret using existing threshold authorization and generate new polynomial shares (#547)',
@@ -115,6 +124,7 @@ export class SecurityController {
   }
 
   @Post('mpc/burn')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Revoke and burn a compromised or departed admin share (#547)',
@@ -136,6 +146,7 @@ export class SecurityController {
   }
 
   @Get('mpc/secrets/:orgId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'List all MPC Vault secrets for an organization (#547)',
   })
@@ -145,6 +156,7 @@ export class SecurityController {
   }
 
   @Get('mpc/secrets/:orgId/:name')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Get MPC Vault secret metadata and share allocation status (#547)',
   })
@@ -158,6 +170,7 @@ export class SecurityController {
   }
 
   @Get('mpc/audit/:secretId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Retrieve cryptographic HMAC-signed audit proofs for an MPC secret (#547)',
   })
@@ -167,6 +180,7 @@ export class SecurityController {
   }
 
   @Post('mttr/advisories')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.CREATED)
   recordVulnerabilityAdvisory(
     @Body()
@@ -178,6 +192,7 @@ export class SecurityController {
   }
 
   @Post('mttr/advisories/:advisoryId/correlate-pr')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @HttpCode(HttpStatus.OK)
   correlateAdvisoryWithPr(
     @Param('advisoryId') advisoryId: string,
@@ -196,6 +211,7 @@ export class SecurityController {
   }
 
   @Get('mttr/repositories/:repositoryId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   getRepositoryMttrMetrics(
     @Param('repositoryId') repositoryId: string,
     @Query('asOf') asOf?: string,
@@ -204,6 +220,7 @@ export class SecurityController {
   }
 
   @Get('mttr/repositories/:repositoryId/compliance-pdf')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   downloadComplianceAuditPdf(
     @Param('repositoryId') repositoryId: string,
     @Query('standard') standard: 'SOC2' | 'ISO_27001' = 'SOC2',
@@ -229,6 +246,7 @@ export class SecurityController {
   // ==========================================
 
   @Post('patches/scan')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Scan project dependencies against OSV.dev and GitHub Advisory Database (#528)',
@@ -247,6 +265,7 @@ export class SecurityController {
   }
 
   @Post('patches/synthesize')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Synthesize automated backward-compatible security patch with shims & test verification (#528)',
@@ -261,6 +280,7 @@ export class SecurityController {
   }
 
   @Post('patches/create-pr')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Create automated pull request with code shims for zero-day patch (#528)',
@@ -275,6 +295,7 @@ export class SecurityController {
   }
 
   @Get('patches')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @ApiOperation({
     summary: 'List all synthesized zero-day security patches and PR statuses (#528)',
   })
@@ -284,6 +305,7 @@ export class SecurityController {
   }
 
   @Get('patches/:cveId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @ApiOperation({
     summary: 'Get synthesized security patch details for a specific CVE (#528)',
   })

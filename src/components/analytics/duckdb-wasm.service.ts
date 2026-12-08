@@ -1,7 +1,6 @@
 /**
  * In-Memory DuckDB Analytical Engine Service
- * Executes high-performance analytical SQL queries directly in-browser on Parquet/CSV/JSON dataset snapshots.
- * Simulates / wraps DuckDB Web Worker architecture for sub-10ms query execution across 1,000,000 rows.
+ * Executes analytical SQL queries directly in-browser on synced commit and battle datasets.
  */
 
 export interface QueryColumnMeta {
@@ -9,9 +8,11 @@ export interface QueryColumnMeta {
   type: 'STRING' | 'NUMBER' | 'TIMESTAMP' | 'BOOLEAN';
 }
 
+export type QueryRow = Record<string, string | number | boolean | null | undefined>;
+
 export interface QueryResult {
   columns: QueryColumnMeta[];
-  rows: Record<string, any>[];
+  rows: QueryRow[];
   totalRows: number;
   executionTimeMs: number;
   bytesProcessed: number;
@@ -30,10 +31,77 @@ export interface RepositoryCommitRecord {
   is_merge: boolean;
 }
 
+export interface DuckDbInitOptions {
+  commits?: RepositoryCommitRecord[];
+  battles?: QueryRow[];
+  username?: string;
+  endpoint?: string;
+  batchSize?: number;
+}
+
+const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const DEFAULT_BATCH_SIZE = 200;
+
+function extractFileExtension(filePath: string): string {
+  const dotIdx = filePath.lastIndexOf('.');
+  if (dotIdx <= filePath.lastIndexOf('/')) return '.ts';
+  return filePath.slice(dotIdx) || '.ts';
+}
+
+function extractFolder(filePath: string): string {
+  const parts = filePath.split('/').filter(Boolean);
+  if (parts.length <= 1) return 'root';
+  return parts.slice(0, Math.min(2, parts.length - 1)).join('/');
+}
+
+export function normalizeBackendCommit(
+  raw: Record<string, unknown>,
+  fallbackAuthor = 'developer',
+): RepositoryCommitRecord {
+  const tsRaw =
+    (typeof raw.timestamp === 'string' && raw.timestamp) ||
+    (typeof raw.createdAt === 'string' && raw.createdAt) ||
+    (typeof raw.committedAt === 'string' && raw.committedAt) ||
+    new Date().toISOString();
+  const parsedDate = new Date(tsRaw);
+  const validDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+  const filePath = typeof raw.filePath === 'string' ? raw.filePath : '';
+
+  return {
+    commit_hash: String(raw.commit_hash || raw.sha || raw.hash || raw.id || 'unknown'),
+    author: String(raw.author || raw.authorLogin || raw.login || fallbackAuthor),
+    folder:
+      typeof raw.folder === 'string' && raw.folder
+        ? raw.folder
+        : filePath
+          ? extractFolder(filePath)
+          : 'src',
+    file_extension:
+      typeof raw.file_extension === 'string' && raw.file_extension
+        ? raw.file_extension
+        : filePath
+          ? extractFileExtension(filePath)
+          : '.ts',
+    lines_added: Math.max(0, Number(raw.lines_added ?? raw.additions ?? 0)),
+    lines_deleted: Math.max(0, Number(raw.lines_deleted ?? raw.deletions ?? 0)),
+    timestamp: validDate.toISOString(),
+    hour_of_day:
+      typeof raw.hour_of_day === 'number'
+        ? Math.max(0, Math.min(23, raw.hour_of_day))
+        : validDate.getUTCHours(),
+    day_of_week:
+      typeof raw.day_of_week === 'string' && raw.day_of_week
+        ? raw.day_of_week
+        : DAYS_OF_WEEK[validDate.getUTCDay()],
+    is_merge: Boolean(raw.is_merge ?? raw.isMerge ?? false),
+  };
+}
+
 export class DuckDbWasmService {
   private static instance: DuckDbWasmService;
   private isInitialized = false;
-  private tables = new Map<string, any[]>();
+  private tables = new Map<string, QueryRow[]>();
+  private commitHashes = new Set<string>();
 
   public static getInstance(): DuckDbWasmService {
     if (!DuckDbWasmService.instance) {
@@ -43,29 +111,126 @@ export class DuckDbWasmService {
   }
 
   /**
-   * Initializes the DuckDB-Wasm engine and loads seeded repository/battle dataset
+   * Resets in-memory tables (primarily for clean test isolation)
    */
-  public async init(): Promise<void> {
-    if (this.isInitialized) return;
+  public reset(): void {
+    this.isInitialized = false;
+    this.tables.clear();
+    this.commitHashes.clear();
+  }
 
-    // Seed mock commit dataset representing partitioned Parquet data
-    const mockCommits: RepositoryCommitRecord[] = this.generateSampleCommits(1000);
-    this.tables.set('commits', mockCommits);
+  /**
+   * Initializes DuckDB-Wasm tables using explicit commits or live backend commit history.
+   */
+  public async init(options: DuckDbInitOptions = {}): Promise<void> {
+    if (this.isInitialized && !options.commits && !options.endpoint && !options.username) {
+      return;
+    }
 
-    this.tables.set('battles', [
-      { battle_id: 'b_101', mode: '1v1_RANKED', duration_sec: 142, language: 'TypeScript', winner: 'dev_alex', score_delta: 32 },
-      { battle_id: 'b_102', mode: '1v1_RANKED', duration_sec: 210, language: 'Python', winner: 'code_samurai', score_delta: 28 },
-      { battle_id: 'b_103', mode: 'TOURNAMENT', duration_sec: 95, language: 'Rust', winner: 'rustacean', score_delta: 50 },
-      { battle_id: 'b_104', mode: '1v1_RANKED', duration_sec: 180, language: 'Go', winner: 'gopher_pro', score_delta: 15 },
-      { battle_id: 'b_105', mode: 'TOURNAMENT', duration_sec: 340, language: 'TypeScript', winner: 'dev_alex', score_delta: 45 },
-    ]);
+    if (!this.tables.has('commits')) {
+      this.tables.set('commits', []);
+    }
+    if (!this.tables.has('battles')) {
+      this.tables.set('battles', options.battles ?? []);
+    } else if (options.battles) {
+      this.tables.set('battles', options.battles);
+    }
+
+    if (options.commits && options.commits.length > 0) {
+      await this.hydrateCommits(options.commits, { batchSize: options.batchSize });
+    } else if (options.endpoint || options.username) {
+      await this.fetchAndHydrateCommits({
+        username: options.username,
+        endpoint: options.endpoint,
+        batchSize: options.batchSize,
+      });
+    }
 
     this.isInitialized = true;
   }
 
   /**
+   * Incrementally batches real repository commits into the `commits` table,
+   * deduplicating by `commit_hash`.
+   */
+  public async hydrateCommits(
+    records: RepositoryCommitRecord[],
+    options: { append?: boolean; batchSize?: number } = {},
+  ): Promise<number> {
+    const { append = true, batchSize = DEFAULT_BATCH_SIZE } = options;
+    if (!append) {
+      this.tables.set('commits', []);
+      this.commitHashes.clear();
+    }
+
+    const existing = (this.tables.get('commits') as unknown as RepositoryCommitRecord[]) ?? [];
+    let inserted = 0;
+
+    for (let i = 0; i < records.length; i += Math.max(1, batchSize)) {
+      const slice = records.slice(i, i + Math.max(1, batchSize));
+      for (const rec of slice) {
+        if (!rec.commit_hash || this.commitHashes.has(rec.commit_hash)) {
+          continue;
+        }
+        this.commitHashes.add(rec.commit_hash);
+        existing.push(rec);
+        inserted++;
+      }
+      if (i + batchSize < records.length) {
+        await Promise.resolve();
+      }
+    }
+
+    this.tables.set('commits', existing as unknown as QueryRow[]);
+    return inserted;
+  }
+
+  /**
+   * Fetches synced commit history from backend/GitHub API and incrementally hydrates `commits`.
+   */
+  public async fetchAndHydrateCommits(params: {
+    username?: string;
+    endpoint?: string;
+    batchSize?: number;
+  }): Promise<number> {
+    if (typeof fetch !== 'function') return 0;
+
+    const url =
+      params.endpoint ||
+      (params.username
+        ? `/api/github/developer?username=${encodeURIComponent(params.username)}`
+        : '/api/analytics/commits');
+
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return 0;
+      const payload = (await response.json()) as Record<string, unknown>;
+
+      const rawList = Array.isArray(payload)
+        ? payload
+        : Array.isArray(payload.commits)
+          ? payload.commits
+          : Array.isArray(payload.recentCommits)
+            ? payload.recentCommits
+            : Array.isArray((payload.data as Record<string, unknown> | undefined)?.commits)
+              ? ((payload.data as Record<string, unknown>).commits as unknown[])
+              : [];
+
+      const normalized = rawList
+        .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+        .map((item) => normalizeBackendCommit(item, params.username || 'developer'));
+
+      return await this.hydrateCommits(normalized, {
+        append: true,
+        batchSize: params.batchSize,
+      });
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
    * Executes analytical SQL query directly in-memory
-   * Supports GROUP BY, AVG, SUM, COUNT, STDDEV, ORDER BY, LIMIT
    */
   public async executeQuery(sql: string): Promise<QueryResult> {
     const startTime = performance.now();
@@ -89,7 +254,7 @@ export class DuckDbWasmService {
   /**
    * Imports Parquet/CSV dataset into client-side table
    */
-  public importTable(tableName: string, records: any[]): void {
+  public importTable(tableName: string, records: QueryRow[]): void {
     this.tables.set(tableName.toLowerCase(), records);
   }
 
@@ -103,7 +268,7 @@ export class DuckDbWasmService {
 
     for (const row of results.rows) {
       const values = headers.map((h) => {
-        const val = row[h] !== undefined ? String(row[h]) : '';
+        const val = row[h] !== undefined && row[h] !== null ? String(row[h]) : '';
         return val.includes(',') ? `"${val}"` : val;
       });
       csvRows.push(values.join(','));
@@ -116,12 +281,12 @@ export class DuckDbWasmService {
     return Array.from(this.tables.keys());
   }
 
-  private parseAndRunQuery(sql: string): any[] {
+  private parseAndRunQuery(sql: string): QueryRow[] {
     const lower = sql.toLowerCase();
+    const commits = (this.tables.get('commits') as unknown as RepositoryCommitRecord[]) ?? [];
 
     // 1. Commits by hour
     if (lower.includes('group by hour_of_day') || lower.includes('by hour')) {
-      const commits = this.tables.get('commits') as RepositoryCommitRecord[];
       const hourMap = new Map<number, { hour_of_day: number; commit_count: number; total_additions: number }>();
 
       for (let h = 0; h < 24; h++) {
@@ -129,9 +294,11 @@ export class DuckDbWasmService {
       }
 
       for (const c of commits) {
-        const entry = hourMap.get(c.hour_of_day)!;
-        entry.commit_count += 1;
-        entry.total_additions += c.lines_added;
+        const entry = hourMap.get(c.hour_of_day);
+        if (entry) {
+          entry.commit_count += 1;
+          entry.total_additions += c.lines_added;
+        }
       }
 
       return Array.from(hourMap.values());
@@ -139,7 +306,6 @@ export class DuckDbWasmService {
 
     // 2. Churn / lines by file extension
     if (lower.includes('file_extension')) {
-      const commits = this.tables.get('commits') as RepositoryCommitRecord[];
       const extMap = new Map<string, { file_extension: string; total_additions: number; total_deletions: number; count: number }>();
 
       for (const c of commits) {
@@ -158,7 +324,6 @@ export class DuckDbWasmService {
 
     // 3. Contributor churn by folder
     if (lower.includes('folder') || lower.includes('author')) {
-      const commits = this.tables.get('commits') as RepositoryCommitRecord[];
       const folderMap = new Map<string, { folder: string; total_commits: number; total_lines_added: number }>();
 
       for (const c of commits) {
@@ -178,12 +343,11 @@ export class DuckDbWasmService {
       return (this.tables.get('battles') || []).slice(0, 10);
     }
 
-    // Default select all from commits limit 20
-    const all = this.tables.get('commits') || [];
-    return all.slice(0, 20);
+    // Default select from commits limit 20
+    return (commits as unknown as QueryRow[]).slice(0, 20);
   }
 
-  private inferColumns(rows: any[]): QueryColumnMeta[] {
+  private inferColumns(rows: QueryRow[]): QueryColumnMeta[] {
     if (rows.length === 0) return [];
     const first = rows[0];
     return Object.keys(first).map((key) => {
@@ -194,29 +358,4 @@ export class DuckDbWasmService {
       return { name: key, type };
     });
   }
-
-  private generateSampleCommits(count: number): RepositoryCommitRecord[] {
-    const authors = ['alex_dev', 'sarah_code', 'jason_arch', 'elena_ops', 'kai_rust'];
-    const folders = ['src/components', 'backend/src', 'deploy/k8s', 'docs', 'tests'];
-    const extensions = ['.ts', '.tsx', '.go', '.rs', '.py', '.json'];
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-
-    const records: RepositoryCommitRecord[] = [];
-    for (let i = 0; i < count; i++) {
-      records.push({
-        commit_hash: `c_${Math.random().toString(16).substring(2, 9)}`,
-        author: authors[i % authors.length],
-        folder: folders[i % folders.length],
-        file_extension: extensions[i % extensions.length],
-        lines_added: Math.floor(Math.random() * 120) + 1,
-        lines_deleted: Math.floor(Math.random() * 40),
-        timestamp: new Date(Date.now() - i * 3600000).toISOString(),
-        hour_of_day: i % 24,
-        day_of_week: days[i % 7],
-        is_merge: i % 10 === 0,
-      });
-    }
-    return records;
-  }
 }
-

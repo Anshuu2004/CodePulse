@@ -35,6 +35,16 @@ type Report = ReturnType<typeof analyzeAuthorship> & {
 };
 const LIMIT = 50;
 
+interface BusFactorPrismaAdapter {
+  repository: {
+    findFirst: (args: Record<string, unknown>) => Promise<{
+      id: string;
+      fullName: string;
+      isPrivate?: boolean;
+    } | null>;
+  };
+}
+
 @Injectable()
 export class BusFactorService {
   private readonly inflight = new Map<string, Promise<Report>>();
@@ -46,7 +56,8 @@ export class BusFactorService {
 
   async getReport(userId: string, repositoryId: string): Promise<Report> {
     // Always authorize before cache lookup; a shared report never bypasses ownership.
-    const repo = await this.prisma.repository.findFirst({
+    const db = this.prisma as unknown as BusFactorPrismaAdapter;
+    const repo = await db.repository.findFirst({
       where: { id: repositoryId, userId },
     });
     if (!repo) throw new NotFoundException('Repository not found');
@@ -57,7 +68,7 @@ export class BusFactorService {
     const parts = repo.fullName.split('/');
     if (
       parts.length !== 2 ||
-      parts.some((p) => !/^[\w.-]+$/.test(p) || p === '.' || p === '..')
+      parts.some((p: string) => !/^[\w.-]+$/.test(p) || p === '.' || p === '..')
     ) {
       throw new BadRequestException('Invalid repository name');
     }

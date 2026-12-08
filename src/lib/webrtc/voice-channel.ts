@@ -74,11 +74,20 @@ export class WebRtcVoiceChannel {
           video: false,
         });
       } catch {
-        // Create an empty fallback stream in testing or simulated environments
-        this.localStream = new MediaStream();
+        // Fall through to simulated fallback stream below
       }
-    } else {
-      this.localStream = new MediaStream();
+    }
+
+    if (!this.localStream) {
+      this.localStream =
+        typeof MediaStream !== 'undefined'
+          ? new MediaStream()
+          : ({
+              getTracks: () => [],
+              getAudioTracks: () => [],
+              addTrack: () => undefined,
+              removeTrack: () => undefined,
+            } as unknown as MediaStream);
     }
 
     return this.localStream;

@@ -24,6 +24,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
+import { apiClient } from '@/lib/api-client';
 
 export type ReplayActionType =
   | 'KEYSTROKE_INSERT'
@@ -86,7 +87,7 @@ export interface ReplayTimelineMarker {
   playerId?: string;
   label: string;
   type: TimelineMarkerType;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface ReplaySessionMetadata {
@@ -126,8 +127,10 @@ export const ReplayPlayer: React.FC<ReplayPlayerProps> = ({
   autoPlay = false,
   className = '',
 }) => {
-  const [session, setSession] = useState<BattleReplaySession | null>(initialSession || null);
-  const [loading, setLoading] = useState<boolean>(!initialSession && !!battleId);
+  const [fetchedSessionState, setFetchedSessionState] = useState<{
+    battleId: string;
+    session: BattleReplaySession;
+  } | null>(null);
   const [currentTimeMs, setCurrentTimeMs] = useState<number>(0);
   const [isPlaying, setIsPlaying] = useState<boolean>(autoPlay);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
@@ -137,33 +140,36 @@ export const ReplayPlayer: React.FC<ReplayPlayerProps> = ({
   const lastTickRef = useRef<number>(0);
   const scrubberContainerRef = useRef<HTMLDivElement>(null);
 
-  // Fetch session from API if battleId is provided and no session prop
+  // Fetch session from backend API if battleId is provided and no session prop
   useEffect(() => {
-    if (initialSession) {
-      setSession(initialSession);
+    if (initialSession || !battleId) {
       return;
     }
-    if (!battleId) return;
 
     let isMounted = true;
-    setLoading(true);
 
-    fetch(`/api/v1/battles/${battleId}/replay`)
+    apiClient
+      .get<BattleReplaySession | { data: BattleReplaySession }>(
+        `/battles/${encodeURIComponent(battleId)}/replay`,
+      )
       .then((res) => {
-        if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-        return res.json();
-      })
-      .then((data: BattleReplaySession) => {
-        if (isMounted) {
-          setSession(data);
-          setLoading(false);
-        }
+        if (!isMounted) return;
+        const raw = res.data;
+        const resolved =
+          raw && typeof raw === 'object' && 'data' in raw && raw.data
+            ? raw.data
+            : (raw as BattleReplaySession);
+        setFetchedSessionState({
+          battleId,
+          session: resolved || createFallbackDemoSession(battleId),
+        });
       })
       .catch(() => {
-        // Fallback demo session if API error
         if (isMounted) {
-          setSession(createFallbackDemoSession(battleId));
-          setLoading(false);
+          setFetchedSessionState({
+            battleId,
+            session: createFallbackDemoSession(battleId),
+          });
         }
       });
 
@@ -172,7 +178,10 @@ export const ReplayPlayer: React.FC<ReplayPlayerProps> = ({
     };
   }, [initialSession, battleId]);
 
-  const activeSession = session || createFallbackDemoSession(battleId || 'battle-demo');
+  const activeSession =
+    initialSession ||
+    (fetchedSessionState?.battleId === battleId ? fetchedSessionState?.session : null) ||
+    createFallbackDemoSession(battleId || 'battle-demo');
   const durationMs = activeSession.metadata.durationMs || 900000;
 
   // Pure state reducer with snapshot binary search

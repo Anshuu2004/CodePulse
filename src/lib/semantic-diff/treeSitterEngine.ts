@@ -89,7 +89,8 @@ const RESERVED_TOKENS = new Set([
     'catch', 'finally', 'throw', 'new', 'class', 'interface', 'type', 'enum', 'extends',
     'implements', 'public', 'private', 'protected', 'readonly', 'def', 'elif', 'except',
     'with', 'yield', 'lambda', 'pass', 'raise', 'import', 'from', 'as', 'func', 'struct',
-    'defer', 'go', 'select', 'range', 'string', 'number', 'boolean', 'void', 'any',
+    'defer', 'go', 'select', 'range', 'and', 'or', 'not', 'is', 'in',
+    'string', 'number', 'boolean', 'void', 'any',
     'unknown', 'never', 'null', 'undefined', 'true', 'false', 'None', 'True', 'False',
     'nil', 'int', 'int64', 'float64', 'bool', 'error', 'Promise', 'Array', 'Record', 'Map', 'Set',
 ]);
@@ -119,7 +120,10 @@ function normalizeAlphaIdentifiers(codeBody: string): string {
  * Compute maximum loop nesting depth (O(N), O(N^2), O(N^3) structural proxy)
  * and control-flow branch metrics across any language body.
  */
-function measureStructuralMetrics(body: string): {
+function measureStructuralMetrics(
+    body: string,
+    lang?: SupportedLanguage
+): {
     branchCount: number;
     maxLoopDepth: number;
     returnCount: number;
@@ -135,6 +139,11 @@ function measureStructuralMetrics(body: string): {
     const branchMatches = sanitized.match(
         /\b(if|else\s+if|elif|case|catch|except)\b|&&|\|\||\?\?|\?(?![.:])/g
     );
+    const pythonBooleanBranches =
+        lang === 'python' ? sanitized.match(/\b(and|or)\b/g) : null;
+    const totalBranches =
+        (branchMatches ? branchMatches.length : 0) +
+        (pythonBooleanBranches ? pythonBooleanBranches.length : 0);
     const returnMatches = sanitized.match(/\breturn\b/g);
     const nullMatches = sanitized.match(/!==?\s*(?:null|undefined|None|nil)|\?\./g);
     const asyncBoundary = /\b(async|await|Promise|go\s+)\b/.test(sanitized);
@@ -177,7 +186,7 @@ function measureStructuralMetrics(body: string): {
     }
 
     return {
-        branchCount: branchMatches ? branchMatches.length : 0,
+        branchCount: totalBranches,
         maxLoopDepth,
         returnCount: returnMatches ? returnMatches.length : 0,
         nullCheckCount: nullMatches ? nullMatches.length : 0,
@@ -188,7 +197,10 @@ function measureStructuralMetrics(body: string): {
 /**
  * Walk a Tree-Sitter CST root node to extract function/method/class/interface definitions.
  */
-function extractProfilesFromTreeSitter(rootNode: CstSyntaxNode): CstSymbolProfile[] {
+function extractProfilesFromTreeSitter(
+    rootNode: CstSyntaxNode,
+    lang?: SupportedLanguage
+): CstSymbolProfile[] {
     const profiles: CstSymbolProfile[] = [];
     const TARGET_NODE_TYPES = new Set([
         'function_declaration',
@@ -211,7 +223,7 @@ function extractProfilesFromTreeSitter(rootNode: CstSyntaxNode): CstSymbolProfil
             const name = nameNode?.text || `anonymous_${node.startPosition.row + 1}`;
             const headerLine = node.text.split(/\r?\n/)[0].trim();
             const normalizedSig = headerLine.replace(/\s+/g, ' ').replace(/\{$/, '').trim();
-            const metrics = measureStructuralMetrics(node.text);
+            const metrics = measureStructuralMetrics(node.text, lang);
 
             profiles.push({
                 name,
@@ -301,7 +313,7 @@ function extractProfilesFallback(code: string, lang: SupportedLanguage): CstSymb
 
         const blockText = lines.slice(i, endLine + 1).join('\n');
         const rawSignature = trimmed.replace(/\{$/, '').replace(/:$/, '').trim();
-        const metrics = measureStructuralMetrics(blockText);
+        const metrics = measureStructuralMetrics(blockText, lang);
 
         profiles.push({
             name,
@@ -327,7 +339,7 @@ async function parseSymbols(code: string, lang: SupportedLanguage): Promise<CstS
     const tsParser = await getTreeSitterParser(lang);
     if (tsParser) {
         const tree = tsParser.parse(code);
-        const extracted = extractProfilesFromTreeSitter(tree.rootNode);
+        const extracted = extractProfilesFromTreeSitter(tree.rootNode, lang);
         if (extracted.length > 0) return extracted;
     }
     return extractProfilesFallback(code, lang);

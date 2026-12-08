@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { NeuralAutocompleteEngine, InlineCompletionResponse } from "./neural-autocomplete";
 import { Sparkles, Cpu, Zap, CheckCircle2 } from "lucide-react";
 
@@ -22,13 +22,19 @@ export const MonacoEditor: React.FC<MonacoEditorProps> = ({
   const [lastLatency, setLastLatency] = useState<number | null>(null);
   const [providerMode, setProviderMode] = useState<"wasm" | "webgpu">("wasm");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const engine = NeuralAutocompleteEngine.getInstance();
+  const engine = useMemo(() => NeuralAutocompleteEngine.getInstance(), []);
 
   useEffect(() => {
+    let active = true;
     engine.init().then((info) => {
-      setProviderMode(info.provider);
+      if (active) {
+        setProviderMode(info.provider);
+      }
     });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [engine]);
 
   const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const newCode = e.target.value;

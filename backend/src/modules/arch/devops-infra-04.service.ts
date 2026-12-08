@@ -38,7 +38,7 @@ export class SemanticReleaseWorkflowService {
         bump = 'major';
         break;
       }
-      if (c.type === 'feat' && bump !== 'major') {
+      if (c.type === 'feat') {
         bump = 'minor';
       } else if (c.type === 'fix' && bump === 'none') {
         bump = 'patch';

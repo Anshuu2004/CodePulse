@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import React from "react";
+import fs from "node:fs";
+import path from "node:path";
 import { Hero3D } from "./hero-3d";
 
 const reducedMotion = vi.hoisted(() => ({ value: false }));
@@ -24,14 +26,16 @@ describe("Hero3D Accessibility & prefers-reduced-motion (#92)", () => {
     expect(screen.getByText("Your GitHub,")).toBeInTheDocument();
     expect(screen.getByText("Gamified")).toBeInTheDocument();
 
-    // Check that CSS <style> contains prefers-reduced-motion media queries
-    const styleTag = container.querySelector("style");
-    expect(styleTag).not.toBeNull();
-    const cssContent = styleTag?.textContent || "";
+    // Keyframe styles should live in CSS module rather than inline JSX <style>
+    expect(container.querySelector("style")).toBeNull();
+    const cssContent = fs.readFileSync(
+      path.resolve(__dirname, "hero-3d.module.css"),
+      "utf8"
+    );
 
     expect(cssContent).toContain("@media (prefers-reduced-motion: no-preference)");
     expect(cssContent).toContain("@media (prefers-reduced-motion: reduce)");
-    expect(cssContent).toContain(".hero-dashboard { animation: hero-float");
+    expect(cssContent).toContain(":global(.hero-dashboard) { animation: hero-float");
     expect(cssContent).toContain("animation: none !important");
     expect(cssContent).toContain("transform: none !important");
 

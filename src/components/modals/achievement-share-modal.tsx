@@ -454,16 +454,25 @@ export function AchievementShareModal({
               </span>
             </div>
 
-            {/* OG Card Visual Media Banner */}
-            <div className="relative rounded-xl overflow-hidden border border-white/10 bg-gradient-to-r from-purple-950/60 via-slate-900 to-indigo-950/60 p-3.5 flex items-center justify-between">
+            {/* OG Card Visual Media Banner (decorative preview; modal header carries primary accessible text) */}
+            <div
+              aria-hidden="true"
+              className="relative rounded-xl overflow-hidden border border-white/10 bg-gradient-to-r from-purple-950/60 via-slate-900 to-indigo-950/60 p-3.5 flex items-center justify-between"
+            >
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1 text-[10px] uppercase font-mono tracking-widest text-primary font-semibold">
                   <Sparkles className="w-3 h-3" /> CodePulse Victory Card
                 </div>
-                <h4 className="text-sm font-bold text-white line-clamp-1">
+                <p
+                  data-testid="opengraph-preview-title"
+                  className="text-sm font-bold text-white line-clamp-1"
+                >
                   {title}
-                </h4>
-                <p className="text-[11px] text-slate-400 line-clamp-1">
+                </p>
+                <p
+                  data-testid="opengraph-preview-subtitle"
+                  className="text-[11px] text-slate-400 line-clamp-1"
+                >
                   {isVictory
                     ? `Match MVP • +${victory?.eloChange} ELO • +${victory?.xpEarned} XP`
                     : description}

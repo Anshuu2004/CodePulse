@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useMemo, useEffect } from "react";
+import React, { useRef, useState, useMemo } from "react";
 import { toast } from "sonner";
 import {
   ClipboardCopy,
@@ -49,7 +49,8 @@ function generateWeeklyStandup(
   sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
   const weeklyActivities = activities.filter((a) => {
-    const actDate = new Date(a.createdAt || (a as any).timestamp || Date.now());
+    const legacyTimestamp = (a as Activity & { timestamp?: string | number }).timestamp;
+    const actDate = new Date(a.createdAt || legacyTimestamp || Date.now());
     return actDate >= sevenDaysAgo;
   });
 
@@ -146,12 +147,12 @@ export function StandupGeneratorModal({
 }) {
   const [mode, setMode] = useState<StandupMode>("WEEKLY");
   const [format, setFormat] = useState<SupportedStandupFormat>("markdown");
-  const [draftContent, setDraftContent] = useState("");
+  const [customDraft, setCustomDraft] = useState<string | null>(null);
   const draftRef = useRef<HTMLTextAreaElement>(null);
 
-  const now = new Date();
+  const now = useMemo(() => new Date(), []);
   const day = yesterdayKey(now);
-  const groups = useMemo(() => groupYesterdayCommits(activities, now), [activities]);
+  const groups = useMemo(() => groupYesterdayCommits(activities, now), [activities, now]);
 
   // Compute default text based on mode and format
   const generatedDraft = useMemo(() => {
@@ -161,9 +162,12 @@ export function StandupGeneratorModal({
     return formatStandup(groups, format === "jira" ? "markdown" : format);
   }, [mode, format, activities, groups]);
 
-  useEffect(() => {
-    setDraftContent(generatedDraft);
-  }, [generatedDraft]);
+  const [prevGeneratedDraft, setPrevGeneratedDraft] = useState<string>(generatedDraft);
+  if (prevGeneratedDraft !== generatedDraft) {
+    setPrevGeneratedDraft(generatedDraft);
+    setCustomDraft(null);
+  }
+  const draftContent = customDraft ?? generatedDraft;
 
   const wordCount = useMemo(() => {
     return draftContent.trim().split(/\s+/).filter(Boolean).length;
@@ -275,7 +279,7 @@ export function StandupGeneratorModal({
             ref={draftRef}
             data-testid="standup-draft-textarea"
             value={draftContent}
-            onChange={(e) => setDraftContent(e.target.value)}
+            onChange={(e) => setCustomDraft(e.target.value)}
             aria-label="Standup draft"
             rows={11}
             className="w-full resize-y rounded-2xl border border-white/10 bg-black/50 p-4 font-mono text-xs text-emerald-300 focus:border-indigo-500 focus:outline-none leading-relaxed selection:bg-indigo-600/40"

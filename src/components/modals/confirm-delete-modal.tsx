@@ -75,6 +75,16 @@ export function ConfirmDeleteModal({
   const [verificationInput, setVerificationInput] = React.useState("");
   const [internalSubmitting, setInternalSubmitting] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [prevIsModalOpen, setPrevIsModalOpen] = React.useState(isModalOpen);
+
+  if (prevIsModalOpen !== isModalOpen) {
+    setPrevIsModalOpen(isModalOpen);
+    if (isModalOpen) {
+      setVerificationInput("");
+      setErrorMessage(null);
+      setInternalSubmitting(false);
+    }
+  }
 
   const cancelButtonRef = React.useRef<HTMLButtonElement | null>(null);
 
@@ -99,15 +109,6 @@ export function ConfirmDeleteModal({
     onClose?.();
     onOpenChange?.(false);
   }, [isPending, onClose, onOpenChange]);
-
-  // Reset internal state whenever modal opens or closes
-  React.useEffect(() => {
-    if (isModalOpen) {
-      setVerificationInput("");
-      setErrorMessage(null);
-      setInternalSubmitting(false);
-    }
-  }, [isModalOpen]);
 
   // Strict Escape key listener across all custom open states
   React.useEffect(() => {

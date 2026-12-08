@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useRef } from "react";
 import { Users, Eye, Edit3, Shield, Zap, CheckCircle2, Lock, Video, VideoOff, Mic, MicOff, MonitorUp } from "lucide-react";
 import { RemoteCollaborator, MonacoPosition, MonacoSelection } from "../editor/yjs-monaco-binding";
 
@@ -36,7 +36,7 @@ export const PairProgrammingEditor: React.FC<PairProgrammingEditorProps> = ({
   const [role, setRole] = useState<"pair_programmer" | "spectator">(
     currentUser.role === "spectator" ? "spectator" : "pair_programmer",
   );
-  const [collaborators, setCollaborators] = useState<RemoteCollaborator[]>(initialCollaborators);
+  const collaborators = initialCollaborators;
   const [latencyMs, setLatencyMs] = useState<number>(14); // sub-30ms guarantee
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const [isVideoActive, setIsVideoActive] = useState<boolean>(false);
@@ -45,12 +45,6 @@ export const PairProgrammingEditor: React.FC<PairProgrammingEditorProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isReadOnly = role === "spectator";
-
-  useEffect(() => {
-    if (initialCollaborators !== EMPTY_COLLABORATORS) {
-      setCollaborators(initialCollaborators);
-    }
-  }, [initialCollaborators]);
 
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {

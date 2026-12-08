@@ -68,7 +68,7 @@ export class AdaptiveQualityThrottler {
       this.consecutiveHighFrames++;
       this.consecutiveLowFrames = 0;
 
-      if (this.consecutiveHighFrames > 60 && this.isLowQuality) {
+      if (this.consecutiveHighFrames >= 30 && this.isLowQuality) {
         this.isLowQuality = false;
         this.currentDpr = Math.min(1.5, this.currentDpr * 1.3);
       }

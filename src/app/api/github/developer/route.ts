@@ -1,18 +1,26 @@
 import { NextResponse } from 'next/server';
 import { revalidateTag } from 'next/cache';
 
+const GITHUB_USERNAME_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9]|-(?=[a-zA-Z0-9])){0,38}$/;
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const username = searchParams.get('username');
+  const rawUsername = searchParams.get('username');
   const force = searchParams.get('force') === 'true';
 
-  if (!username) {
+  if (!rawUsername || !rawUsername.trim()) {
     return NextResponse.json({ error: 'Username is required' }, { status: 400 });
   }
 
+  const username = rawUsername.trim();
+  if (!GITHUB_USERNAME_REGEX.test(username)) {
+    return NextResponse.json({ error: 'Invalid GitHub username format' }, { status: 400 });
+  }
+
+  const encodedUsername = encodeURIComponent(username);
+
   if (force) {
-    // @ts-expect-error: Next.js canary typings expect 2 arguments
-    revalidateTag(`github-${username}`);
+    revalidateTag(`github-${username}`, { expire: 0 });
   }
 
   // Support Client-Side Token (from frontend) OR Fallback to Server-Side Token
@@ -56,7 +64,7 @@ export async function GET(request: Request) {
   };
 
   try {
-    const userRes = await fetch(`https://api.github.com/users/${username}`, fetchOptions);
+    const userRes = await fetch(`https://api.github.com/users/${encodedUsername}`, fetchOptions);
     if (!userRes.ok) {
       return NextResponse.json({ error: "Not found" }, { status: userRes.status });
     }
@@ -70,7 +78,7 @@ export async function GET(request: Request) {
     let frameworksMap: Record<string, number> = {};
     
     try {
-      const reposRes = await fetch(`https://api.github.com/users/${username}/repos?per_page=100`, fetchOptions);
+      const reposRes = await fetch(`https://api.github.com/users/${encodedUsername}/repos?per_page=100`, fetchOptions);
       if (reposRes.ok) {
         const repos = await reposRes.json();
         totalStars = repos.reduce((acc: number, r: any) => acc + (r.stargazers_count || 0), 0);
@@ -96,9 +104,10 @@ export async function GET(request: Request) {
 
     let totalPRs = 0;
     try {
-      const prsRes = await fetch(`https://api.github.com/search/issues?q=type:pr+author:${username}`, fetchOptions);
+      const prsQuery = encodeURIComponent(`type:pr author:${username}`);
+      const prsRes = await fetch(`https://api.github.com/search/issues?q=${prsQuery}`, fetchOptions);
       if (prsRes.ok) totalPRs = (await prsRes.json()).total_count || 0;
-    } catch (e) {}
+    } catch {}
 
     let totalReviews = 0;
     try {
@@ -111,13 +120,15 @@ export async function GET(request: Request) {
 
     let totalIssues = 0;
     try {
-      const issuesRes = await fetch(`https://api.github.com/search/issues?q=type:issue+author:${username}`, fetchOptions);
+      const issuesQuery = encodeURIComponent(`type:issue author:${username}`);
+      const issuesRes = await fetch(`https://api.github.com/search/issues?q=${issuesQuery}`, fetchOptions);
       if (issuesRes.ok) totalIssues = (await issuesRes.json()).total_count || 0;
-    } catch (e) {}
+    } catch {}
 
     let totalCommits = 0;
     try {
-      const commitsRes = await fetch(`https://api.github.com/search/commits?q=author:${username}`, {
+      const commitsQuery = encodeURIComponent(`author:${username}`);
+      const commitsRes = await fetch(`https://api.github.com/search/commits?q=${commitsQuery}`, {
         ...fetchOptions,
         headers: { 
           Accept: "application/vnd.github.cloak-preview",
@@ -125,14 +136,14 @@ export async function GET(request: Request) {
         }
       });
       if (commitsRes.ok) totalCommits = (await commitsRes.json()).total_count || 0;
-    } catch (e) {}
+    } catch {}
     
     let avgAdditionsPerCommit = 42;
     let avgDeletionsPerCommit = 25;
     let hasAccurateSample = false;
 
     try {
-      const reposRes = await fetch(`https://api.github.com/users/${username}/repos?per_page=3&sort=updated`, fetchOptions);
+      const reposRes = await fetch(`https://api.github.com/users/${encodedUsername}/repos?per_page=3&sort=updated`, fetchOptions);
       if (reposRes.ok) {
         const recentRepos = await reposRes.json();
         let sampleCommits = 0;
@@ -141,7 +152,10 @@ export async function GET(request: Request) {
 
         for (const repo of recentRepos) {
           if (repo.fork) continue;
-          const statsRes = await fetch(`https://api.github.com/repos/${username}/${repo.name}/stats/contributors`, fetchOptions);
+          const statsRes = await fetch(
+            `https://api.github.com/repos/${encodedUsername}/${encodeURIComponent(repo.name)}/stats/contributors`,
+            fetchOptions
+          );
           if (statsRes.ok && statsRes.status === 200) {
             const contributors = await statsRes.json();
             if (Array.isArray(contributors)) {
@@ -169,7 +183,7 @@ export async function GET(request: Request) {
 
     let habit = { title: "Consistent Coder", iconName: "Coffee" };
     try {
-      const eventsRes = await fetch(`https://api.github.com/users/${username}/events/public?per_page=50`, fetchOptions);
+      const eventsRes = await fetch(`https://api.github.com/users/${encodedUsername}/events/public?per_page=50`, fetchOptions);
       if (eventsRes.ok) {
         const events = await eventsRes.json();
         let morning = 0, afternoon = 0, evening = 0, night = 0;
@@ -193,7 +207,7 @@ export async function GET(request: Request) {
     let currentStreak = 0;
     let peakStreak = 0;
     try {
-      const streakRes = await fetch(`https://github-contributions-api.deno.dev/${username}.json`, fetchOptions);
+      const streakRes = await fetch(`https://github-contributions-api.deno.dev/${encodedUsername}.json`, fetchOptions);
       if (streakRes.ok) {
         const streakData = await streakRes.json();
         const days = streakData.contributions.flat();

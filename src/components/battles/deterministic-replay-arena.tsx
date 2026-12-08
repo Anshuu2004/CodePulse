@@ -43,8 +43,8 @@ export function DeterministicReplayArena({
       battleId: "battle-esports-final-88",
       challengerId: "usr_challenger_01",
       opponentId: "usr_opponent_02",
-      startedAt: Date.now() - 300000,
-      endedAt: Date.now(),
+      startedAt: 1700000000000,
+      endedAt: 1700000045000,
       durationMs: 45000,
       initialCode: {
         usr_challenger_01: `function solve(arr: number[]): number {\n  // Implement maximum subarray sum\n  return 0;\n}`,

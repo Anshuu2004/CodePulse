@@ -5,11 +5,16 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../../modules/auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../guards/roles.guard';
 import { NodeRegistryService } from './node-registry.service';
 import { SwimGossipService } from './swim-gossip.service';
 import type { SwimClusterMetrics, SwimMember } from './swim-gossip.types';
 
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller('cluster/swim')
 export class SwimGossipController {
   constructor(

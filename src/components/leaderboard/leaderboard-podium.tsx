@@ -3,6 +3,7 @@
 import React from "react";
 import { motion } from "motion/react";
 import { Crown, Medal, Star, Trophy, Zap, Sparkles } from "lucide-react";
+import { DeveloperAvatar } from "./developer-avatar";
 import { cn } from "@/lib/utils";
 
 export interface PodiumUser {
@@ -145,12 +146,13 @@ export function LeaderboardPodium({
                     avatarBorder
                   )}
                 >
-                  <img
-                    src={
-                      user.avatarUrl || `https://github.com/${user.username}.png`
-                    }
-                    alt={user.username}
-                    className="w-full h-full rounded-[14px] object-cover"
+                  <DeveloperAvatar
+                    username={user.username}
+                    name={user.name}
+                    avatarUrl={user.avatarUrl}
+                    size={80}
+                    sizes="(max-width: 640px) 64px, 80px"
+                    className="w-full h-full rounded-[14px]"
                   />
                 </div>
 

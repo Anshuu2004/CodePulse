@@ -1,6 +1,28 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
+interface MaintainabilitySnapshotRow {
+  id: string;
+  maintainabilityIndex: number;
+  createdAt: Date;
+}
+
+interface DebtForecastRepoRow {
+  fullName?: string;
+  name?: string;
+  complexities?: Array<{ totalLoc?: number; averageMaintainability?: number }>;
+}
+
+interface DebtForecastPrismaAdapter {
+  maintainabilitySnapshot: {
+    create: (args: Record<string, unknown>) => Promise<{ id: string }>;
+    findMany: (args: Record<string, unknown>) => Promise<MaintainabilitySnapshotRow[]>;
+  };
+  repository: {
+    findUnique: (args: Record<string, unknown>) => Promise<DebtForecastRepoRow | null>;
+  };
+}
+
 export interface HalsteadInput {
   distinctOperators: number;
   distinctOperands: number;
@@ -613,24 +635,27 @@ export class DebtForecastingService {
     this.inMemorySnapshots.set(snapshot.repositoryId, existing);
 
     if (this.prisma) {
-      try {
-        const created = await this.prisma.maintainabilitySnapshot.create({
-          data: {
-            repositoryId: snapshot.repositoryId,
-            filePath: snapshot.filePath || null,
-            maintainabilityIndex: snapshot.maintainabilityIndex,
-            cyclomaticComplexity: snapshot.cyclomaticComplexity,
-            halsteadVolume: snapshot.halsteadVolume,
-            halsteadDifficulty: snapshot.halsteadDifficulty,
-            halsteadEffort: snapshot.halsteadEffort,
-            churnVelocity: snapshot.churnVelocity,
-            bugFixRatio: snapshot.bugFixRatio ?? 0.0,
-            loc: snapshot.loc ?? 0,
-          },
-        });
-        return { success: true, id: created.id };
-      } catch (err) {
-        this.logger.debug(`Prisma save snapshot failed, saved to in-memory store: ${(err as Error).message}`);
+      const db = this.prisma as unknown as Partial<DebtForecastPrismaAdapter>;
+      if (db.maintainabilitySnapshot) {
+        try {
+          const created = await db.maintainabilitySnapshot.create({
+            data: {
+              repositoryId: snapshot.repositoryId,
+              filePath: snapshot.filePath || null,
+              maintainabilityIndex: snapshot.maintainabilityIndex,
+              cyclomaticComplexity: snapshot.cyclomaticComplexity,
+              halsteadVolume: snapshot.halsteadVolume,
+              halsteadDifficulty: snapshot.halsteadDifficulty,
+              halsteadEffort: snapshot.halsteadEffort,
+              churnVelocity: snapshot.churnVelocity,
+              bugFixRatio: snapshot.bugFixRatio ?? 0.0,
+              loc: snapshot.loc ?? 0,
+            },
+          });
+          return { success: true, id: created.id };
+        } catch (err) {
+          this.logger.debug(`Prisma save snapshot failed, saved to in-memory store: ${(err as Error).message}`);
+        }
       }
     }
 
@@ -645,26 +670,29 @@ export class DebtForecastingService {
     limit = 30,
   ): Promise<Array<{ dayOffset: number; maintainabilityIndex: number; createdAt: Date }>> {
     if (this.prisma) {
-      try {
-        const dbRecords = await this.prisma.maintainabilitySnapshot.findMany({
-          where: { repositoryId },
-          orderBy: { createdAt: 'desc' },
-          take: limit,
-        });
+      const db = this.prisma as unknown as Partial<DebtForecastPrismaAdapter>;
+      if (db.maintainabilitySnapshot) {
+        try {
+          const dbRecords = await db.maintainabilitySnapshot.findMany({
+            where: { repositoryId },
+            orderBy: { createdAt: 'desc' },
+            take: limit,
+          });
 
-        if (dbRecords.length >= 3) {
-          const nowMs = Date.now();
-          const MS_PER_DAY = 86_400_000;
-          return dbRecords
-            .map((r) => ({
-              dayOffset: -Math.max(0, Math.round((nowMs - r.createdAt.getTime()) / MS_PER_DAY)),
-              maintainabilityIndex: r.maintainabilityIndex,
-              createdAt: r.createdAt,
-            }))
-            .sort((a, b) => a.dayOffset - b.dayOffset);
+          if (dbRecords.length >= 3) {
+            const nowMs = Date.now();
+            const MS_PER_DAY = 86_400_000;
+            return dbRecords
+              .map((r: MaintainabilitySnapshotRow) => ({
+                dayOffset: -Math.max(0, Math.round((nowMs - r.createdAt.getTime()) / MS_PER_DAY)),
+                maintainabilityIndex: r.maintainabilityIndex,
+                createdAt: r.createdAt,
+              }))
+              .sort((a: { dayOffset: number }, b: { dayOffset: number }) => a.dayOffset - b.dayOffset);
+          }
+        } catch (err) {
+          this.logger.debug(`Prisma snapshots lookup failed: ${(err as Error).message}`);
         }
-      } catch (err) {
-        this.logger.debug(`Prisma snapshots lookup failed: ${(err as Error).message}`);
       }
     }
 
@@ -695,26 +723,29 @@ export class DebtForecastingService {
     let avgMi = 72.4;
 
     if (this.prisma) {
-      try {
-        const repo = await this.prisma.repository.findUnique({
-          where: { id: repositoryId },
-          include: {
-            complexities: {
-              orderBy: { createdAt: 'desc' },
-              take: 1,
+      const db = this.prisma as unknown as Partial<DebtForecastPrismaAdapter>;
+      if (db.repository) {
+        try {
+          const repo = await db.repository.findUnique({
+            where: { id: repositoryId },
+            include: {
+              complexities: {
+                orderBy: { createdAt: 'desc' },
+                take: 1,
+              },
             },
-          },
-        });
-        if (repo) {
-          repoName = repo.fullName || repo.name;
-          if (repo.complexities && repo.complexities.length > 0) {
-            const comp = repo.complexities[0];
-            totalLoc = comp.totalLoc || 48500;
-            avgMi = comp.averageMaintainability || 72.4;
+          });
+          if (repo) {
+            repoName = repo.fullName || repo.name || repoName;
+            if (repo.complexities && repo.complexities.length > 0) {
+              const comp = repo.complexities[0];
+              totalLoc = comp.totalLoc || 48500;
+              avgMi = comp.averageMaintainability || 72.4;
+            }
           }
+        } catch (err) {
+          this.logger.debug(`Repo lookup failed: ${(err as Error).message}`);
         }
-      } catch (err) {
-        this.logger.debug(`Repo lookup failed: ${(err as Error).message}`);
       }
     }
 

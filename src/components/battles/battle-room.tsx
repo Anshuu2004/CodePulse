@@ -4,13 +4,19 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { WebRtcBattleMesh, P2PDiagnostics } from './webrtc-battle-mesh';
 import { Wifi, Zap, RefreshCw, ShieldCheck, AlertTriangle, ArrowRight, User } from 'lucide-react';
 
+export interface BattleRoomSocket {
+  emit?: (event: string, payload: unknown) => void;
+  on?: (event: string, listener: (payload: { hash?: string } & Record<string, unknown>) => void) => void;
+  off?: (event: string, listener: (payload: { hash?: string } & Record<string, unknown>) => void) => void;
+}
+
 export interface BattleRoomProps {
   battleId: string;
   userId: string;
   username: string;
   opponentUsername?: string;
   isInitiator?: boolean;
-  socket?: any; // Socket.io client instance
+  socket?: BattleRoomSocket; // Socket.io client instance
   initialCode?: string;
   onCodeChange?: (code: string) => void;
 }
@@ -33,7 +39,7 @@ export function BattleRoom({
     packetLossPercentage: 0,
     packetsSent: 0,
     packetsReceived: 0,
-    lastPingTimestamp: Date.now(),
+    lastPingTimestamp: 0,
     isDataChannelOpen: false,
     iceConnectionState: 'new',
   });
@@ -75,10 +81,13 @@ export function BattleRoom({
 
     // Listen to signaling messages forwarded from server
     if (socket?.on) {
-      const handleOffer = (payload: any) => void mesh.handleSignal('webrtc:p2p_offer', payload);
-      const handleAnswer = (payload: any) => void mesh.handleSignal('webrtc:p2p_answer', payload);
-      const handleIce = (payload: any) => void mesh.handleSignal('webrtc:p2p_ice_candidate', payload);
-      const handleVerified = (payload: any) => {
+      const handleOffer = (payload: { hash?: string } & Record<string, unknown>) =>
+        void mesh.handleSignal('webrtc:p2p_offer', payload);
+      const handleAnswer = (payload: { hash?: string } & Record<string, unknown>) =>
+        void mesh.handleSignal('webrtc:p2p_answer', payload);
+      const handleIce = (payload: { hash?: string } & Record<string, unknown>) =>
+        void mesh.handleSignal('webrtc:p2p_ice_candidate', payload);
+      const handleVerified = (payload: { hash?: string } & Record<string, unknown>) => {
         setSyncStatus('synced');
         setLastVerifiedHash(payload.hash?.substring(0, 8) || '');
       };
@@ -92,11 +101,11 @@ export function BattleRoom({
 
       return () => {
         mesh.destroy();
-        socket.off('webrtc:p2p_offer', handleOffer);
-        socket.off('webrtc:p2p_answer', handleAnswer);
-        socket.off('webrtc:p2p_ice_candidate', handleIce);
-        socket.off('webrtc:p2p_state_verified', handleVerified);
-        socket.off('webrtc:p2p_state_desync', handleDesync);
+        socket.off?.('webrtc:p2p_offer', handleOffer);
+        socket.off?.('webrtc:p2p_answer', handleAnswer);
+        socket.off?.('webrtc:p2p_ice_candidate', handleIce);
+        socket.off?.('webrtc:p2p_state_verified', handleVerified);
+        socket.off?.('webrtc:p2p_state_desync', handleDesync);
       };
     }
 

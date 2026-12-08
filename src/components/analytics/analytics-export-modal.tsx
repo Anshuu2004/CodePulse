@@ -15,28 +15,32 @@ import {
   Loader2,
   Trophy,
   GitCommit,
-  Star,
-  GitFork,
   Code2,
   Flame,
-  CheckCircle2,
   Sparkles,
   Zap,
 } from "lucide-react";
 import html2canvas from "html2canvas";
 import { toast } from "sonner";
 import { formatNumber } from "@/lib/utils";
+import type { User } from "@/hooks/api/use-auth";
+import type {
+  DeveloperRating,
+  DeveloperStats,
+  LanguageStat,
+  Repository,
+} from "@/types";
 
 interface AnalyticsExportModalProps {
   isOpen: boolean;
   onClose: () => void;
-  currentUser?: any;
-  stats?: any;
-  rating?: any;
-  languages?: any[];
-  repos?: any[];
+  currentUser?: User | null;
+  stats?: Partial<DeveloperStats>;
+  rating?: Partial<DeveloperRating>;
+  languages?: LanguageStat[];
+  repos?: Repository[];
   longestStreak?: number;
-  metrics?: any;
+  metrics?: Record<string, unknown>;
 }
 
 export function AnalyticsExportModal({
@@ -105,7 +109,7 @@ export function AnalyticsExportModal({
   // ===========================
   const handleExportCsv = () => {
     try {
-      const escapeCsv = (val: any) => {
+      const escapeCsv = (val: unknown): string => {
         if (val === null || val === undefined) return '""';
         const str = String(val).replace(/"/g, '""');
         return `"${str}"`;
@@ -149,7 +153,7 @@ export function AnalyticsExportModal({
         "Repository Name,Language,Stars,Forks,Commits,Issues,Pull Requests,Created At,Updated At,URL"
       );
       if (Array.isArray(repos) && repos.length > 0) {
-        repos.forEach((repo: any) => {
+        repos.forEach((repo: Repository) => {
           rows.push(
             [
               escapeCsv(repo.name || "Untitled"),
@@ -175,7 +179,7 @@ export function AnalyticsExportModal({
       rows.push("LANGUAGE BREAKDOWN");
       rows.push("Language,Percentage,Lines of Code,Repositories Count");
       if (Array.isArray(languages) && languages.length > 0) {
-        languages.forEach((lang: any) => {
+        languages.forEach((lang: LanguageStat) => {
           rows.push(
             [
               escapeCsv(lang.name || "Unknown"),
@@ -403,7 +407,7 @@ export function AnalyticsExportModal({
                   <Code2 className="w-3 h-3 text-blue-400" /> Top Languages
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {topLanguages.map((lang: any) => (
+                  {topLanguages.map((lang: LanguageStat) => (
                     <div
                       key={lang.name}
                       className="flex items-center gap-2 bg-white/5 rounded-lg px-2.5 py-1.5 border border-white/5"

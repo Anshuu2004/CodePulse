@@ -1,21 +1,15 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { DiffExplainerService } from './diff-explainer.service';
 
-class DiffExplainerService {
-  explainOptimization(orig, opt) {
-    const hasMapOrSet = /new (Map|Set)/.test(opt);
-    const time = hasMapOrSet ? 'O(N)' : 'O(N log N)';
-    return {
-      timeComplexity: time,
-      spaceComplexity: 'O(N)',
-      markdown: 'Improved complexity'
-    };
-  }
-}
+describe('DiffExplainerService (#7553)', () => {
+  it('explains time and space complexity improvements cleanly', () => {
+    const explainer = new DiffExplainerService();
+    const result = explainer.explainOptimization(
+      'for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {}',
+      'const seen = new Map(); for (const x of arr) {}',
+    );
 
-test('DiffExplainerService: analyzes algorithm complexity gains and produces Markdown breakdown', () => {
-  const explainer = new DiffExplainerService();
-  const res = explainer.explainOptimization('for (let i...) { for (let j...) }', 'const map = new Map();');
-  assert.equal(res.timeComplexity, 'O(N)');
-  assert.ok(res.markdown.length > 0);
+    expect(result.timeComplexity).toBe('O(N)');
+    expect(result.spaceComplexity).toBe('O(N)');
+    expect(result.markdown).toContain('Complexity Optimization Summary');
+  });
 });

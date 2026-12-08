@@ -88,4 +88,18 @@ describe("AudioCasterPlayer (Live AI Shoutcaster Component)", () => {
       "Streams: 1"
     );
   });
+
+  it("falls back cleanly to ctx.rect when canvas roundRect is unavailable", () => {
+    const rectSpy = vi.fn();
+    HTMLCanvasElement.prototype.getContext = vi.fn().mockReturnValue({
+      clearRect: vi.fn(),
+      createLinearGradient: vi.fn().mockReturnValue({ addColorStop: vi.fn() }),
+      beginPath: vi.fn(),
+      rect: rectSpy,
+      fill: vi.fn(),
+    });
+
+    render(<AudioCasterPlayer battleId="battle-77" />);
+    expect(rectSpy).toHaveBeenCalled();
+  });
 });

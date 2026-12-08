@@ -11,6 +11,11 @@ export interface FeedItem {
   title: string;
   description?: string;
   createdAt: string;
+  reactions?: {
+    clap?: number;
+    fire?: number;
+    rocket?: number;
+  };
   user: {
     id: string;
     username: string;
@@ -23,12 +28,24 @@ interface FeedItemCardProps {
   item: FeedItem;
 }
 
+function deriveInitialReactions(item: FeedItem): { clap: number; fire: number; rocket: number } {
+  let hash = 2166136261;
+  for (let i = 0; i < item.id.length; i += 1) {
+    hash ^= item.id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const unsigned = hash >>> 0;
+  return {
+    clap: item.reactions?.clap ?? unsigned % 4,
+    fire: item.reactions?.fire ?? (unsigned >>> 4) % 6,
+    rocket: item.reactions?.rocket ?? (unsigned >>> 8) % 3,
+  };
+}
+
 export function FeedItemCard({ item }: FeedItemCardProps) {
-  const [reactions, setReactions] = useState<{ clap: number; fire: number; rocket: number }>({
-    clap: Math.floor(Math.random() * 4),
-    fire: Math.floor(Math.random() * 6),
-    rocket: Math.floor(Math.random() * 3),
-  });
+  const [reactions, setReactions] = useState<{ clap: number; fire: number; rocket: number }>(() =>
+    deriveInitialReactions(item),
+  );
 
   const [userReacted, setUserReacted] = useState<Record<string, boolean>>({});
 

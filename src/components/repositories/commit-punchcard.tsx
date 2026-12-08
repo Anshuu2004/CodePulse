@@ -3,6 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient, extractData } from "@/lib/api-client";
+import { HorizontalScrollContainer } from "@/components/ui/horizontal-scroll-container";
 
 export interface CommitPunchcardData {
   repositoryId: string;
@@ -77,8 +78,8 @@ export function CommitPunchcard({ repositoryId, localTimezone: suppliedTimezone 
         isError ? <p className="py-10 text-sm text-rose-300" role="alert">Commit history is unavailable for this repository.</p> :
         data?.sampledCommits === 0 ? <p className="py-10 text-sm text-slate-400">No commits found in the past year.</p> : (
           <>
-            <div className="overflow-x-auto">
-              <svg viewBox="0 0 720 260" className="min-w-[620px] w-full" role="img" aria-label={`Commit activity by weekday and hour in ${timezone}`}>
+            <HorizontalScrollContainer ariaLabel={`Commit punchcard SVG in ${timezone}`}>
+              <svg viewBox="0 0 720 260" preserveAspectRatio="xMidYMid meet" className="min-w-[520px] sm:min-w-[620px] w-full h-auto" role="img" aria-label={`Commit activity by weekday and hour in ${timezone}`}>
                 {DAYS.map((day, index) => <text key={day} x={0} y={TOP + index * STEP_Y + 5} fill="#94a3b8" fontSize="12">{day.slice(0, 3)}</text>)}
                 {Array.from({ length: 24 }, (_, hour) => hour % 3 === 0 ? (
                   <text key={hour} x={LEFT + hour * STEP_X - 8} y="18" fill="#94a3b8" fontSize="11">{String(hour).padStart(2, "0")}</text>
@@ -93,7 +94,7 @@ export function CommitPunchcard({ repositoryId, localTimezone: suppliedTimezone 
                   </g>
                 )))}
               </svg>
-            </div>
+            </HorizontalScrollContainer>
             <p className="mt-2 min-h-5 text-xs text-slate-300" role="status">
               {hovered ? slotLabel(hovered.day, hovered.hour) : `${data?.sampledCommits ?? 0} recent commits shown in ${timezone}.`}
             </p>

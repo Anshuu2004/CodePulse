@@ -32,6 +32,7 @@ import {
 } from './dto/github.dto';
 import { GITHUB_RATE_LIMITS } from './constants/cache.constants';
 import { CustomThrottlerGuard } from '../../common/guards/custom-throttler.guard';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 
 @ApiTags('github')
 @Controller('github')
@@ -166,13 +167,16 @@ export class GithubController {
   }
 
   @Delete('cache/:username')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
   @ApiOperation({
     summary: 'Invalidate cached GitHub data for a user',
     description:
-      'Evicts developer stats, profile, repos, and events caches for the specified username.',
+      'Requires JWT authentication. Evicts developer stats, profile, repos, and events caches for the specified username.',
   })
   @ApiParam({ name: 'username', required: true, type: String, example: 'torvalds' })
   @ApiResponse({ status: 200, description: 'Cache invalidated successfully' })
+  @ApiResponse({ status: 401, description: 'Unauthorized - valid Bearer token required' })
   @Throttle({ default: { limit: GITHUB_RATE_LIMITS.STRICT_LIMIT, ttl: GITHUB_RATE_LIMITS.STRICT_TTL } })
   async invalidateCache(@Param('username') username: string) {
     return this.githubService.invalidateUserCache(username);

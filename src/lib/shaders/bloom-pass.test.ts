@@ -1,3 +1,4 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   AdaptiveQualityThrottler,
   WebGLContextManager,
@@ -65,12 +66,12 @@ describe('Post-Processing Pipeline & Adaptive Quality Throttler', () => {
     it('manages context lost and restoration lifecycle events', () => {
       const manager = new WebGLContextManager();
       const mockCanvas = {
-        addEventListener: jest.fn(),
-        removeEventListener: jest.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
       } as unknown as HTMLCanvasElement;
 
-      const onLost = jest.fn();
-      const onRestored = jest.fn();
+      const onLost = vi.fn();
+      const onRestored = vi.fn();
 
       manager.attach(mockCanvas, onLost, onRestored);
       expect(mockCanvas.addEventListener).toHaveBeenCalledWith(

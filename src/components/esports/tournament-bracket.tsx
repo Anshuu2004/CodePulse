@@ -284,13 +284,24 @@ export function TournamentBracket({
     const isLive = match.status === "LIVE";
     const isCompleted = match.status === "COMPLETED";
 
+    const matchAriaLabel = `Match #${match.matchNumber}: ${match.participant1?.name || "TBD"} vs ${match.participant2?.name || "TBD"} (${match.roundName})`;
+
     return (
       <motion.div
         key={match.id}
+        role="button"
+        tabIndex={0}
+        aria-label={matchAriaLabel}
         data-testid={`match-card-${match.id}`}
         whileHover={{ scale: 1.02 }}
         transition={{ duration: 0.15 }}
         onClick={() => handleCardClick(match)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            handleCardClick(match);
+          }
+        }}
         className={cn(
           "w-64 rounded-2xl border p-3 cursor-pointer transition-all duration-200 relative bg-[#0D121F]/90 backdrop-blur-md shadow-lg",
           isLive
@@ -564,7 +575,7 @@ export function TournamentBracket({
                 <span>•</span>
                 <span>MATCH #{selectedMatch.matchNumber}</span>
               </div>
-              <DialogTitle className="text-xl font-black text-white mt-1">
+              <DialogTitle data-testid="match-detail-title" className="text-xl font-black text-white mt-1">
                 {selectedMatch.roundName}
               </DialogTitle>
               <DialogDescription className="text-xs text-slate-400">

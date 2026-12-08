@@ -3,6 +3,35 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 
+interface SecurityPatchRecord {
+  id: string;
+  cveId: string;
+  packageName: string;
+  currentVersion: string;
+  patchedVersion: string;
+  cvssScore: number;
+  severity: string;
+  advisorySource: string;
+  advisoryUrl?: string | null;
+  vulnerabilitySummary?: string | null;
+  breakingChanges?: string | null;
+  shimCode?: string | null;
+  diffSummary: string;
+  testPassRate: number;
+  verifiedInSandbox: boolean;
+  pullRequestNumber?: number | null;
+  pullRequestTitle?: string | null;
+  pullRequestUrl?: string | null;
+  status: string;
+  createdAt: Date;
+}
+
+interface SecurityPatchDelegate {
+  create(args: { data: Record<string, unknown> }): Promise<unknown>;
+  updateMany(args: { where: { cveId: string }; data: Record<string, unknown> }): Promise<unknown>;
+  findMany(args: { orderBy: { createdAt: 'desc' } }): Promise<SecurityPatchRecord[]>;
+}
+
 export interface VulnerabilityAdvisory {
   cveId: string;
   ghsaId?: string;
@@ -570,9 +599,12 @@ ${shim.shimContent}
     this.inMemoryPatches.set(advisory.cveId, patch);
 
     // Persist to Prisma database if available
-    if (this.prisma) {
+    const securityPatchRepo = (
+      this.prisma as unknown as { securityPatch?: SecurityPatchDelegate } | undefined
+    )?.securityPatch;
+    if (securityPatchRepo) {
       try {
-        await this.prisma.securityPatch.create({
+        await securityPatchRepo.create({
           data: {
             cveId: patch.cveId,
             packageName: patch.packageName,
@@ -614,9 +646,12 @@ ${shim.shimContent}
     patch.status = 'PR_CREATED';
     this.logger.log(`Created GitHub PR #${patch.pullRequest?.prNumber}: ${patch.pullRequest?.title}`);
 
-    if (this.prisma) {
+    const securityPatchRepo = (
+      this.prisma as unknown as { securityPatch?: SecurityPatchDelegate } | undefined
+    )?.securityPatch;
+    if (securityPatchRepo) {
       try {
-        await this.prisma.securityPatch.updateMany({
+        await securityPatchRepo.updateMany({
           where: { cveId },
           data: { status: 'PR_CREATED' },
         });
@@ -630,13 +665,16 @@ ${shim.shimContent}
    * Lists all synthesized patches.
    */
   async listPatches(): Promise<SynthesizedPatch[]> {
-    if (this.prisma) {
+    const securityPatchRepo = (
+      this.prisma as unknown as { securityPatch?: SecurityPatchDelegate } | undefined
+    )?.securityPatch;
+    if (securityPatchRepo) {
       try {
-        const records = await this.prisma.securityPatch.findMany({
+        const records = await securityPatchRepo.findMany({
           orderBy: { createdAt: 'desc' },
         });
         if (records.length > 0) {
-          return records.map((r) => ({
+          return records.map((r: SecurityPatchRecord) => ({
             id: r.id,
             cveId: r.cveId,
             packageName: r.packageName,

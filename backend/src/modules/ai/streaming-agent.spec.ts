@@ -1,34 +1,17 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { StreamingAgentService } from './streaming-agent.service';
 
-class StreamingAgentService {
-  constructor() {
-    this.activeStreams = new Set();
-  }
+describe('StreamingAgentService (#7553)', () => {
+  it('tracks active stream lifecycles and tokenizes messages cleanly', () => {
+    const agent = new StreamingAgentService();
 
-  startStream(streamId) { this.activeStreams.add(streamId); }
-  cancelStream(streamId) { return this.activeStreams.delete(streamId); }
-  isStreamActive(streamId) { return this.activeStreams.has(streamId); }
+    agent.startStream('stream-1');
+    expect(agent.isStreamActive('stream-1')).toBe(true);
+    expect(agent.cancelStream('stream-1')).toBe(true);
+    expect(agent.isStreamActive('stream-1')).toBe(false);
 
-  tokenizeMessage(text) {
-    const words = text.split(' ');
-    return words.map((w, idx) => ({
-      token: w + ' ',
-      index: idx,
-      done: idx === words.length - 1
-    }));
-  }
-}
-
-test('StreamingAgentService: tokenizes messages for SSE streaming and supports mid-flight cancellation', () => {
-  const agent = new StreamingAgentService();
-  agent.startStream('sse-1');
-  assert.equal(agent.isStreamActive('sse-1'), true);
-
-  const tokens = agent.tokenizeMessage('Analyzing algorithmic complexity');
-  assert.equal(tokens.length, 3);
-  assert.equal(tokens[2].done, true);
-
-  agent.cancelStream('sse-1');
-  assert.equal(agent.isStreamActive('sse-1'), false);
+    const tokens = agent.tokenizeMessage('hello world');
+    expect(tokens).toHaveLength(2);
+    expect(tokens[0]).toEqual({ token: 'hello ', index: 0, done: false });
+    expect(tokens[1]).toEqual({ token: 'world ', index: 1, done: true });
+  });
 });

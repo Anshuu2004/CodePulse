@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertOctagon, ArrowRight, CheckCircle2, Sparkles } from 'lucide-react';
 import type { EvolutionGraphEdge, EvolutionGraphNode } from '@/types/semanticDiff';
+import { HorizontalScrollContainer } from '@/components/ui/horizontal-scroll-container';
 
 interface CodeEvolutionGraphProps {
     nodes: EvolutionGraphNode[];
@@ -73,8 +74,11 @@ export default function CodeEvolutionGraph({
                 </div>
             </div>
 
-            <div className="overflow-x-auto rounded-lg border border-slate-800/80 bg-slate-950">
-                <svg viewBox={`0 0 620 ${svgHeight}`} className="w-full min-w-[540px]">
+            <HorizontalScrollContainer
+                ariaLabel="Interactive CST Code Evolution Graph"
+                scrollClassName="rounded-lg border border-slate-800/80 bg-slate-950"
+            >
+                <svg viewBox={`0 0 620 ${svgHeight}`} preserveAspectRatio="xMidYMid meet" className="w-full h-auto min-w-[460px] sm:min-w-[540px]">
                     <defs>
                         <marker
                             id="arrow-safe"
@@ -181,7 +185,7 @@ export default function CodeEvolutionGraph({
                         );
                     })}
                 </svg>
-            </div>
+            </HorizontalScrollContainer>
 
             {selectedNode && (
                 <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/90 p-3 text-xs text-slate-200">

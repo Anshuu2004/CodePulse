@@ -1,5 +1,5 @@
-# Development & Production image for the NestJS API
-FROM node:22-slim
+# Multi-stage hardened Docker build for the NestJS API
+FROM node:20-slim AS base
 
 # Install system dependencies with security hardening & clear apt cache
 RUN apt-get update -y && apt-get install -y --no-install-recommends \
@@ -9,18 +9,41 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Copy dependency manifests first to leverage Docker layer caching
+# Development stage (explicitly targeted for hot-reload dev workflows)
+FROM base AS dev
 COPY package.json package-lock.json ./
-RUN npm ci || npm install
-
-# Copy application source code
+RUN npm ci
 COPY . .
-
-# Generate Prisma Client and configure non-root ownership
 RUN npx prisma generate \
     && chown -R node:node /app
+USER node
+EXPOSE 3001
+CMD ["sh", "scripts/docker-dev-entrypoint.sh"]
+
+# Builder stage for production artifact compilation
+FROM base AS builder
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+RUN npx prisma generate \
+    && npm run build
+
+# Default hardened production stage
+FROM base AS production
+ENV NODE_ENV=production
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev \
+    && npm cache clean --force
+
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
+
+RUN chown -R node:node /app
 
 # Enforce least-privilege non-root container execution
 USER node
 EXPOSE 3001
-CMD ["sh", "scripts/docker-dev-entrypoint.sh"]
+CMD ["node", "dist/main.js"]

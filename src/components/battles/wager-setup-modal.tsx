@@ -46,15 +46,6 @@ export const WagerSetupModal: React.FC<WagerSetupModalProps> = ({
     return Math.min(100, actualMaxWager);
   });
 
-  // Keep selected amount in valid range when userAvailableXp or minWager changes
-  useEffect(() => {
-    if (selectedAmount > actualMaxWager && actualMaxWager >= minWager) {
-      setSelectedAmount(actualMaxWager);
-    } else if (selectedAmount < minWager) {
-      setSelectedAmount(minWager);
-    }
-  }, [actualMaxWager, minWager, selectedAmount]);
-
   // Close on Escape key
   useEffect(() => {
     if (!isOpen) return;
@@ -82,9 +73,9 @@ export const WagerSetupModal: React.FC<WagerSetupModalProps> = ({
     };
   }, [selectedAmount, oddsMultiplier]);
 
-  const isInsufficient = selectedAmount > userAvailableXp;
+  const isInsufficient = selectedAmount > userAvailableXp || userAvailableXp < minWager;
   const isBelowMin = selectedAmount < minWager;
-  const isInvalid = isInsufficient || isBelowMin || userAvailableXp < minWager;
+  const isInvalid = isInsufficient || isBelowMin;
 
   const handlePercentageSelect = useCallback(
     (percent: number) => {
@@ -269,7 +260,9 @@ export const WagerSetupModal: React.FC<WagerSetupModalProps> = ({
                   className="text-xs text-rose-400 flex items-center gap-1 font-medium"
                 >
                   <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                  Amount exceeds your current available XP balance.
+                  {userAvailableXp < minWager
+                    ? `Insufficient XP balance: at least ${minWager} XP is required to wager.`
+                    : "Amount exceeds your current available XP balance."}
                 </p>
               )}
             </div>

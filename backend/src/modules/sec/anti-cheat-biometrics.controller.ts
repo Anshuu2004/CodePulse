@@ -1,5 +1,6 @@
 import {
   Controller,
+  ForbiddenException,
   Post,
   Get,
   Body,
@@ -8,7 +9,11 @@ import {
   HttpCode,
   HttpStatus,
   Logger,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../../common/guards/roles.guard';
 import {
   IsolationForestDetectorService,
   BiometricFeatureVector,
@@ -48,7 +53,8 @@ export interface IngestAstMutationDto {
   timestamp: number;
 }
 
-@Controller('api/v1/anticheat')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Controller('anticheat')
 export class AntiCheatBiometricsController {
   private readonly logger = new Logger(AntiCheatBiometricsController.name);
 
@@ -57,17 +63,39 @@ export class AntiCheatBiometricsController {
     private readonly astVelocityService: AstMutationVelocityService
   ) {}
 
+  private resolveScopedUserId(
+    dtoUserId: string,
+    req?: { user?: { id?: string; sub?: string; role?: string } },
+  ): string {
+    const authUserId = req?.user?.id || req?.user?.sub;
+    const role = req?.user?.role;
+    const isPrivileged =
+      role === UserRole.ADMIN ||
+      role === UserRole.SUPER_ADMIN ||
+      role === UserRole.MODERATOR;
+
+    if (authUserId && dtoUserId && dtoUserId !== authUserId && !isPrivileged) {
+      throw new ForbiddenException(
+        'Cannot submit anti-cheat telemetry for another user',
+      );
+    }
+
+    return authUserId || dtoUserId;
+  }
+
   /**
    * Ingests high-frequency client-side biometric telemetry and scores via Isolation Forest
    */
   @Post('biometrics')
   @HttpCode(HttpStatus.OK)
   async ingestBiometrics(
-    @Body() dto: IngestBiometricsDto
+    @Body() dto: IngestBiometricsDto,
+    @Req() req?: { user?: { id?: string; sub?: string; role?: string } },
   ): Promise<IsolationForestVerdict> {
+    const scopedUserId = this.resolveScopedUserId(dto.userId, req);
     const featureVector: BiometricFeatureVector = {
       sessionId: dto.sessionId,
-      userId: dto.userId,
+      userId: scopedUserId,
       battleId: dto.battleId,
       dwellMean: dto.dwellMeanMs,
       dwellStdDev: dto.dwellStdDevMs,
@@ -89,11 +117,13 @@ export class AntiCheatBiometricsController {
   @Post('ast-mutation')
   @HttpCode(HttpStatus.OK)
   evaluateAstMutation(
-    @Body() dto: IngestAstMutationDto
+    @Body() dto: IngestAstMutationDto,
+    @Req() req?: { user?: { id?: string; sub?: string; role?: string } },
   ): AstVelocityEvaluationResult {
+    const scopedUserId = this.resolveScopedUserId(dto.userId, req);
     const event: CodeMutationEvent = {
       battleId: dto.battleId,
-      userId: dto.userId,
+      userId: scopedUserId,
       sessionId: dto.sessionId,
       previousCode: dto.previousCode || '',
       currentCode: dto.currentCode || '',
@@ -109,6 +139,7 @@ export class AntiCheatBiometricsController {
    * Retrieves an immutable cryptographic referee arbitration ticket
    */
   @Get('arbitration/:ticketId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   getArbitrationTicket(
     @Param('ticketId') ticketId: string
   ): RefereeArbitrationTicket {
@@ -123,6 +154,7 @@ export class AntiCheatBiometricsController {
    * Lists all active referee arbitration tickets for tournament judges
    */
   @Get('arbitration')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   listActiveArbitrationTickets(): RefereeArbitrationTicket[] {
     return this.astVelocityService.getAllActiveTickets();
   }

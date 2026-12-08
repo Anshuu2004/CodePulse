@@ -20,10 +20,110 @@ import {
   exportDiagramToPngDataUrl,
   exportDiagramToSvg,
   interpolateStrokePoints,
-  renderElementSvgMarkup,
   screenToWorld,
   WhiteboardElement,
 } from "./tools/shape-drawer";
+
+function WhiteboardShapeNode({ el }: { el: WhiteboardElement }) {
+  const stroke = el.color ?? "#38BDF8";
+
+  if (el.kind === "DATABASE_CYLINDER") {
+    const ry = Math.max(8, Math.min(18, el.height * 0.18));
+    return (
+      <g data-shape="DATABASE_CYLINDER">
+        <ellipse
+          cx={el.x + el.width / 2}
+          cy={el.y + ry}
+          rx={el.width / 2}
+          ry={ry}
+          fill="#0F172A"
+          stroke={stroke}
+          strokeWidth={2}
+        />
+        <rect
+          x={el.x}
+          y={el.y + ry}
+          width={el.width}
+          height={Math.max(10, el.height - ry)}
+          fill="#0F172A"
+          stroke={stroke}
+          strokeWidth={2}
+        />
+        <text
+          x={el.x + el.width / 2}
+          y={el.y + el.height / 2 + 6}
+          textAnchor="middle"
+          fill="#F8FAFC"
+          fontSize={12}
+        >
+          {el.label}
+        </text>
+      </g>
+    );
+  }
+
+  if (el.kind === "MESSAGE_QUEUE_PIPE") {
+    return (
+      <g data-shape="MESSAGE_QUEUE_PIPE">
+        <rect
+          x={el.x}
+          y={el.y}
+          width={el.width}
+          height={el.height}
+          rx={el.height / 2}
+          fill="#1E1B4B"
+          stroke="#A78BFA"
+          strokeWidth={2}
+          strokeDasharray="6 3"
+        />
+        <text
+          x={el.x + el.width / 2}
+          y={el.y + el.height / 2 + 4}
+          textAnchor="middle"
+          fill="#EDE9FE"
+          fontSize={11}
+        >
+          {el.label}
+        </text>
+      </g>
+    );
+  }
+
+  if (el.kind === "DIRECTED_ARROW") {
+    const x2 = el.x + el.width;
+    const y2 = el.y + el.height;
+    return (
+      <g data-shape="DIRECTED_ARROW">
+        <line x1={el.x} y1={el.y} x2={x2} y2={y2} stroke={stroke} strokeWidth={2.5} />
+        <polygon points={`${x2},${y2} ${x2 - 8},${y2 - 4} ${x2 - 4},${y2 + 8}`} fill={stroke} />
+      </g>
+    );
+  }
+
+  return (
+    <g data-shape="SERVICE_RECTANGLE">
+      <rect
+        x={el.x}
+        y={el.y}
+        width={el.width}
+        height={el.height}
+        rx={8}
+        fill="#18181B"
+        stroke={stroke}
+        strokeWidth={2}
+      />
+      <text
+        x={el.x + el.width / 2}
+        y={el.y + el.height / 2 + 4}
+        textAnchor="middle"
+        fill="#F4F4F5"
+        fontSize={12}
+      >
+        {el.label}
+      </text>
+    </g>
+  );
+}
 
 export interface TeammateLaserCursor {
   peerId: string;
@@ -280,12 +380,13 @@ export const WhiteboardCanvas: React.FC<WhiteboardCanvasProps> = ({
           viewBox="0 0 1000 500"
           onClick={(e) => handleAddShapeAt(e.clientX, e.clientY)}
           className="h-full w-full cursor-crosshair"
-          dangerouslySetInnerHTML={{
-            __html: `<g transform="translate(${pan.x}, ${pan.y}) scale(${zoom})">${visibleElements
-              .map(renderElementSvgMarkup)
-              .join("")}</g>`,
-          }}
-        />
+        >
+          <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
+            {visibleElements.map((el) => (
+              <WhiteboardShapeNode key={el.id} el={el} />
+            ))}
+          </g>
+        </svg>
 
         {laserCursors.map((cursor) => (
           <div

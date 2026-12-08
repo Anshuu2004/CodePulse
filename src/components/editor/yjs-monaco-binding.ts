@@ -25,11 +25,59 @@ export interface RemoteCollaborator {
   selection?: MonacoSelection;
 }
 
+export interface Disposable {
+  dispose: () => void;
+}
+
+export interface MonacoEditRange {
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+}
+
+export interface MonacoContentChangeEvent {
+  changes?: Array<{
+    range?: MonacoEditRange;
+    text?: string;
+  }>;
+  isFlush?: boolean;
+}
+
+export interface YjsOperation {
+  id: string;
+  clientId: number;
+  clock: number;
+  type: 'insert' | 'delete';
+  position: number;
+  char: string;
+}
+
+export interface YjsAwarenessState {
+  clientId: number;
+  user: {
+    id: string;
+    name: string;
+    color: string;
+  };
+  cursor: {
+    line: number;
+    column: number;
+  };
+  selection?: {
+    startLine: number;
+    startColumn: number;
+    endLine: number;
+    endColumn: number;
+  };
+  lastSeenMs: number;
+}
+
 export interface MonacoEditorModelStub {
   getValue(): string;
   setValue(value: string): void;
-  onDidChangeContent(callback: (event: any) => void): { dispose: () => void };
-  applyEdits(edits: Array<{ range: any; text: string }>): void;
+  onDidChangeContent(callback: (event: MonacoContentChangeEvent) => void): Disposable;
+  applyEdits(edits: Array<{ range: MonacoEditRange; text: string }>): void;
 }
 
 export class YjsMonacoBinding {
@@ -40,9 +88,11 @@ export class YjsMonacoBinding {
   private editor: MonacoEditorModelStub;
   private clock: number = 0;
   private collaborators: Map<number, RemoteCollaborator> = new Map();
-  private onUpdateCallback?: (op: any) => void;
-  private onAwarenessCallback?: (awareness: any) => void;
+  private onUpdateCallback?: (op: YjsOperation) => void;
+  private onAwarenessCallback?: (awareness: YjsAwarenessState) => void;
   private isApplyingRemoteUpdate = false;
+  private contentSubscription: Disposable | null = null;
+  private isDisposed = false;
 
   constructor(options: {
     docId: string;
@@ -50,8 +100,8 @@ export class YjsMonacoBinding {
     username: string;
     color?: string;
     editor: MonacoEditorModelStub;
-    onUpdate?: (op: any) => void;
-    onAwareness?: (awareness: any) => void;
+    onUpdate?: (op: YjsOperation) => void;
+    onAwareness?: (awareness: YjsAwarenessState) => void;
   }) {
     this.docId = options.docId;
     this.clientId = options.clientId;
@@ -65,17 +115,18 @@ export class YjsMonacoBinding {
   }
 
   private bindEditorEvents() {
-    this.editor.onDidChangeContent((e) => {
-      if (this.isApplyingRemoteUpdate) return;
+    this.contentSubscription?.dispose();
+    this.contentSubscription = this.editor.onDidChangeContent(() => {
+      if (this.isDisposed || this.isApplyingRemoteUpdate) return;
 
       this.clock += 1;
       const content = this.editor.getValue();
-      const op = {
+      const op: YjsOperation = {
         id: `${this.clientId}:${this.clock}`,
         clientId: this.clientId,
         clock: this.clock,
         type: 'insert',
-        position: content.length - 1,
+        position: Math.max(0, content.length - 1),
         char: content.slice(-1),
       };
 
@@ -85,10 +136,25 @@ export class YjsMonacoBinding {
     });
   }
 
+  public dispose(): void {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+    this.contentSubscription?.dispose();
+    this.contentSubscription = null;
+    this.collaborators.clear();
+    this.onUpdateCallback = undefined;
+    this.onAwarenessCallback = undefined;
+  }
+
+  public destroy(): void {
+    this.dispose();
+  }
+
   /**
    * Applies an incoming remote CRDT delta without triggering local change cycles
    */
   public applyRemoteUpdate(canonicalText: string) {
+    if (this.isDisposed) return;
     this.isApplyingRemoteUpdate = true;
     try {
       this.editor.setValue(canonicalText);

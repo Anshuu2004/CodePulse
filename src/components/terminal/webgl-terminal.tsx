@@ -88,10 +88,11 @@ export const WebglTerminal: React.FC<WebglTerminalProps> = ({
     ).slice(0, 5);
   }, [currentInput]);
 
-  // Keep suggestion index within bounds
-  useEffect(() => {
-    setActiveSuggestionIndex(0);
-  }, [suggestions]);
+  // Clamp suggestion index against current derived suggestions without effect cascading
+  const clampedSuggestionIndex =
+    suggestions.length > 0 && activeSuggestionIndex < suggestions.length
+      ? activeSuggestionIndex
+      : 0;
 
   // Scroll to bottom when lines update
   useEffect(() => {
@@ -102,6 +103,7 @@ export const WebglTerminal: React.FC<WebglTerminalProps> = ({
 
   const applySuggestion = (cmd: string) => {
     setCurrentInput(cmd);
+    setActiveSuggestionIndex(0);
     inputRef.current?.focus();
   };
 
@@ -160,7 +162,7 @@ export const WebglTerminal: React.FC<WebglTerminalProps> = ({
     if (e.key === 'Tab') {
       e.preventDefault();
       if (suggestions.length > 0) {
-        const target = suggestions[activeSuggestionIndex]?.command || suggestions[0].command;
+        const target = suggestions[clampedSuggestionIndex]?.command || suggestions[0].command;
         applySuggestion(target);
       }
       return;
@@ -169,7 +171,7 @@ export const WebglTerminal: React.FC<WebglTerminalProps> = ({
     // Enter execution
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (suggestions.length > 0 && activeSuggestionIndex >= 0 && activeSuggestionIndex < suggestions.length) {
+      if (suggestions.length > 0 && clampedSuggestionIndex >= 0 && clampedSuggestionIndex < suggestions.length) {
         // If a suggestion is focused in popup, choose it or execute current input
       }
       executeCommand(currentInput);
@@ -293,7 +295,10 @@ export const WebglTerminal: React.FC<WebglTerminalProps> = ({
             data-testid="terminal-command-input"
             type="text"
             value={currentInput}
-            onChange={(e) => setCurrentInput(e.target.value)}
+            onChange={(e) => {
+              setCurrentInput(e.target.value);
+              setActiveSuggestionIndex(0);
+            }}
             onKeyDown={handleKeyDown}
             autoFocus
             spellCheck={false}
@@ -336,7 +341,7 @@ export const WebglTerminal: React.FC<WebglTerminalProps> = ({
                   onClick={() => applySuggestion(s.command)}
                   className={cn(
                     'px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs cursor-pointer transition-colors',
-                    idx === activeSuggestionIndex
+                    idx === clampedSuggestionIndex
                       ? 'bg-indigo-600/30 text-white border border-indigo-500/40'
                       : 'hover:bg-white/5 text-slate-300'
                   )}

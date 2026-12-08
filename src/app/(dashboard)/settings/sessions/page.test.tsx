@@ -91,6 +91,10 @@ describe("ActiveSessionsPage (/settings/sessions)", () => {
       expect.stringContaining("MacBook Pro 16\""),
       expect.any(Object)
     );
+    expect(global.fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/^https?:\/\/.+\/api\/v1\/auth\/sessions\/sess_mbp$/),
+      expect.objectContaining({ method: "DELETE" })
+    );
   });
 
   it("opens confirmation modal and revokes all other sessions when confirmed", async () => {

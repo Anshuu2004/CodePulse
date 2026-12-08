@@ -23,6 +23,49 @@ import {
 
 type GitHubCommit = { commit?: { committer?: { date?: string }; author?: { date?: string } } };
 type PunchcardCache = { timestamps: string[]; truncated: boolean };
+
+interface CohortUserRow {
+  id: string;
+  organizationId?: string | null;
+  stats?: Record<string, unknown> | null;
+  languages?: unknown[];
+}
+
+interface AnalyticsRepositoryRow {
+  id: string;
+  fullName: string;
+  isPrivate?: boolean;
+}
+
+interface AnalyticsPrismaAdapter {
+  repository: {
+    findFirst: (args: Record<string, unknown>) => Promise<AnalyticsRepositoryRow | null>;
+    count: (args?: Record<string, unknown>) => Promise<number>;
+  };
+  user: {
+    findUnique: (args: Record<string, unknown>) => Promise<CohortUserRow | null>;
+    findMany: (args?: Record<string, unknown>) => Promise<CohortUserRow[]>;
+    count: (args?: Record<string, unknown>) => Promise<number>;
+  };
+  battle: {
+    count: (args?: Record<string, unknown>) => Promise<number>;
+  };
+}
+
+type CohortMetricItem = {
+  id: string;
+  metric: number;
+};
+
+type CohortValueItem = {
+  id: string;
+  value: number;
+};
+
+function asFiniteNumber(raw: unknown, fallback = 0): number {
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
+}
+
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MAX_COMMIT_PAGES = 10;
 
@@ -37,6 +80,10 @@ export class AnalyticsService {
     @Optional() private readonly clickhouseService?: ClickHouseService,
   ) {}
 
+  private get db(): AnalyticsPrismaAdapter {
+    return this.prisma as unknown as AnalyticsPrismaAdapter;
+  }
+
   async getRepositoryCommitPunchcard(userId: string, repositoryId: string, timezone = 'UTC') {
     if (timezone.length > 64) throw new BadRequestException('Invalid timezone');
     let formatter: Intl.DateTimeFormat;
@@ -48,7 +95,7 @@ export class AnalyticsService {
       throw new BadRequestException('Invalid timezone');
     }
 
-    const repo = await this.prisma.repository.findFirst({ where: { id: repositoryId, userId } });
+    const repo = await this.db.repository.findFirst({ where: { id: repositoryId, userId } });
     if (!repo) throw new NotFoundException('Repository not found');
     if (repo.isPrivate) throw new UnprocessableEntityException('Punchcard is available for public repositories only');
     const [owner, name, ...rest] = repo.fullName.split('/');
@@ -103,7 +150,7 @@ export class AnalyticsService {
   }
 
   async getUserAnalytics(username: string) {
-    const user = await this.prisma.user.findUnique({
+    const user = await this.db.user.findUnique({
       where: { username },
       include: { stats: true, languages: true },
     });
@@ -121,19 +168,17 @@ export class AnalyticsService {
 
   async getPrivacySafeAggregations(userId: string, epsilon = 1.0) {
     const dp = this.dpService ?? new DifferentialPrivacyService();
-    const users = await this.prisma.user.findMany({
+    const users = await this.db.user.findMany({
       include: { stats: true },
       take: 250,
     });
 
-    const cohortData = users.map((u) => {
+    const cohortData: CohortMetricItem[] = users.map((u: CohortUserRow) => {
       const statsRecord = (u.stats ?? {}) as Record<string, unknown>;
-      const xpVal =
-        typeof statsRecord.xp === 'number'
-          ? statsRecord.xp
-          : typeof statsRecord.totalCommits === 'number'
-            ? statsRecord.totalCommits
-            : 0;
+      const xpVal = asFiniteNumber(
+        statsRecord.xp,
+        asFiniteNumber(statsRecord.totalCommits, 0),
+      );
       return {
         id: u.id,
         metric: xpVal,
@@ -142,7 +187,7 @@ export class AnalyticsService {
 
     const privacyResult = dp.privatizeQuery(
       cohortData,
-      (item) => item.metric,
+      (item: CohortMetricItem): number => item.metric,
       {
         epsilon,
         sensitivity: 1000,
@@ -180,11 +225,11 @@ export class AnalyticsService {
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
     const [activeDevelopers, totalRepos, battlesFought] = await Promise.all([
-      this.prisma.user.count({
+      this.db.user.count({
         where: { updatedAt: { gte: thirtyDaysAgo } },
       }).catch(() => 248),
-      this.prisma.repository.count().catch(() => 1420),
-      this.prisma.battle.count({
+      this.db.repository.count().catch(() => 1420),
+      this.db.battle.count({
         where: { status: 'COMPLETED' },
       }).catch(() => 890),
     ]);
@@ -212,36 +257,36 @@ export class AnalyticsService {
     const dp = this.dpService ?? new DifferentialPrivacyService();
 
     // Query organization contributors
-    const users = await this.prisma.user
+    const users = await this.db.user
       .findMany({
         include: { stats: true },
         take: 500,
       })
-      .catch(() => []);
+      .catch(() => [] as CohortUserRow[]);
 
     // Filter by organization if user model has organizationId or use cohort
-    const orgUsers = users.filter((u: any) =>
+    const orgUsers = users.filter((u: CohortUserRow) =>
       u.organizationId ? u.organizationId === query.organizationId : true,
     );
 
-    const cohortData = orgUsers.map((u) => {
-      const stats = (u.stats ?? {}) as Record<string, any>;
+    const cohortData: CohortValueItem[] = orgUsers.map((u: CohortUserRow) => {
+      const stats = (u.stats ?? {}) as Record<string, unknown>;
       let val = 0;
       switch (query.metric) {
         case PrivacyMetricType.DEVELOPER_SPEED:
-          val = stats.typingSpeedCpm || stats.cpm || 240;
+          val = asFiniteNumber(stats.typingSpeedCpm, asFiniteNumber(stats.cpm, 240));
           break;
         case PrivacyMetricType.COMMIT_VOLUME:
-          val = stats.totalCommits || 25;
+          val = asFiniteNumber(stats.totalCommits, 25);
           break;
         case PrivacyMetricType.CODE_CHURN:
-          val = stats.linesModified || stats.codeChurn || 600;
+          val = asFiniteNumber(stats.linesModified, asFiniteNumber(stats.codeChurn, 600));
           break;
         case PrivacyMetricType.TEST_SCORE:
-          val = stats.battleScore || stats.xp || 85;
+          val = asFiniteNumber(stats.battleScore, asFiniteNumber(stats.xp, 85));
           break;
         case PrivacyMetricType.REVIEW_LATENCY:
-          val = stats.reviewLatencyHours || 3.5;
+          val = asFiniteNumber(stats.reviewLatencyHours, 3.5);
           break;
         default:
           val = 10;
@@ -253,7 +298,7 @@ export class AnalyticsService {
       query.organizationId,
       query.metric,
       cohortData,
-      (item) => item.value,
+      (item: CohortValueItem): number => item.value,
       {
         teamId: query.teamId,
         epsilon: query.epsilon,

@@ -24,7 +24,6 @@ export function useCountUp(
 
   useEffect(() => {
     if (!animate) {
-      setVal(target);
       return;
     }
 
@@ -45,7 +44,7 @@ export function useCountUp(
     return () => cancelAnimationFrame(frame);
   }, [target, duration, animate]);
 
-  return val;
+  return animate ? val : target;
 }
 
 export const LevelProgressionRing: React.FC<LevelProgressionRingProps> = ({

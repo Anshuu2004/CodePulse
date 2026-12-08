@@ -59,7 +59,8 @@ export const ReactionCanvas: React.FC<ReactionCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
-  const [hypeIndex, setHypeIndex] = useState<number>(currentHypeIndex ?? initialHype);
+  const [localHypeIndex, setLocalHypeIndex] = useState<number>(initialHype);
+  const hypeIndex = currentHypeIndex ?? localHypeIndex;
   const [isAudioMuted, setIsAudioMuted] = useState<boolean>(!enableAudio);
   const [isScreenShaking, setIsScreenShaking] = useState<boolean>(false);
   const [activeParticleCount, setActiveParticleCount] = useState<number>(0);
@@ -67,7 +68,7 @@ export const ReactionCanvas: React.FC<ReactionCanvasProps> = ({
   // In-memory particle list for the 60 FPS animation loop
   const particlesRef = useRef<FloatingParticle[]>([]);
   const animFrameIdRef = useRef<number | null>(null);
-  const lastFrameTimeRef = useRef<number>(performance.now());
+  const lastFrameTimeRef = useRef<number>(0);
   const hasTriggeredBurstRef = useRef<boolean>(false);
 
   // Web Audio Context for live audio hype meter
@@ -80,13 +81,6 @@ export const ReactionCanvas: React.FC<ReactionCanvasProps> = ({
       (window.innerWidth < 768 || (navigator && navigator.maxTouchPoints > 1)));
 
   const effectiveMaxParticles = isMobile ? maxParticlesMobile : maxParticlesDesktop;
-
-  // Sync external hype changes if controlled
-  useEffect(() => {
-    if (currentHypeIndex !== undefined) {
-      setHypeIndex(currentHypeIndex);
-    }
-  }, [currentHypeIndex]);
 
   // Audio synthesis helper
   const initAudio = useCallback(() => {
@@ -253,39 +247,46 @@ export const ReactionCanvas: React.FC<ReactionCanvasProps> = ({
   }, [battleId, isMobile, onHypeBurst, play100PercentFanfare]);
 
   // Handle user reaction button tap
-  const handleEmojiClick = (emoji: SpectatorEmoji, e?: React.MouseEvent) => {
-    if (readOnly) return;
+  const handleEmojiClick = useCallback(
+    (emoji: SpectatorEmoji, e?: React.MouseEvent) => {
+      if (readOnly) return;
 
-    // Calculate click coordinates relative to canvas
-    let originX: number | undefined;
-    let originY: number | undefined;
-    if (e && canvasRef.current) {
-      const rect = canvasRef.current.getBoundingClientRect();
-      originX = e.clientX - rect.left;
-      originY = rect.height - 20;
-    }
+      // Calculate click coordinates relative to canvas
+      let originX: number | undefined;
+      let originY: number | undefined;
+      if (e && canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        originX = e.clientX - rect.left;
+        originY = rect.height - 20;
+      }
 
-    // Spawn 2-4 instant burst particles for tactile feel
-    const burstQuantity = isMobile ? 2 : 4;
-    for (let i = 0; i < burstQuantity; i++) {
-      spawnReactionParticle(
-        emoji,
-        originX ? originX + (Math.random() - 0.5) * 40 : undefined,
-        originY,
-      );
-    }
+      // Spawn 2-4 instant burst particles for tactile feel
+      const burstQuantity = isMobile ? 2 : 4;
+      for (let i = 0; i < burstQuantity; i++) {
+        spawnReactionParticle(
+          emoji,
+          originX ? originX + (Math.random() - 0.5) * 40 : undefined,
+          originY,
+        );
+      }
 
-    // Increase local hype index optimistically
-    setHypeIndex((prev) => {
-      const nextHype = Math.min(100, prev + 2);
-      playHypeTone(nextHype);
-      return nextHype;
-    });
+      // Increase local hype index optimistically when uncontrolled
+      if (currentHypeIndex === undefined) {
+        setLocalHypeIndex((prev) => {
+          const nextHype = Math.min(100, prev + 2);
+          playHypeTone(nextHype);
+          return nextHype;
+        });
+      } else {
+        playHypeTone(Math.min(100, currentHypeIndex + 2));
+      }
 
-    if (onReact) {
-      onReact(emoji);
-    }
-  };
+      if (onReact) {
+        onReact(emoji);
+      }
+    },
+    [currentHypeIndex, isMobile, onReact, playHypeTone, readOnly, spawnReactionParticle],
+  );
 
   // Keyboard accessibility triggers (1=🔥, 2=🚀, 3=💡, 4=🤯, 5=💀)
   useEffect(() => {
@@ -399,9 +400,11 @@ export const ReactionCanvas: React.FC<ReactionCanvasProps> = ({
       particlesRef.current = survivingParticles;
       setActiveParticleCount(survivingParticles.length);
 
-      animFrameIdRef.current = requestAnimationFrame(renderLoop);
+      lastFrameTimeRef.current = performance.now();
+    animFrameIdRef.current = requestAnimationFrame(renderLoop);
     };
 
+    lastFrameTimeRef.current = performance.now();
     animFrameIdRef.current = requestAnimationFrame(renderLoop);
 
     return () => {

@@ -19,6 +19,73 @@ import {
 import { toast } from "sonner";
 import { SessionItem, type DeviceSession } from "@/components/settings/session-item";
 
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "https://codepulse-h6ou.onrender.com/api/v1";
+const SESSIONS_ENDPOINT = `${API_BASE_URL}/auth/sessions`;
+
+interface BackendSessionRecord {
+  id?: string;
+  deviceName?: string;
+  browser?: string;
+  os?: string;
+  ipAddress?: string;
+  location?: string;
+  lastActiveAt?: string;
+  isCurrent?: boolean;
+  deviceType?: string;
+}
+
+function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (typeof window !== "undefined") {
+    const token = localStorage.getItem("devbattle_token");
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return headers;
+}
+
+async function loadBackendSessions(): Promise<DeviceSession[] | null> {
+  const res = await fetch(SESSIONS_ENDPOINT, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) return null;
+
+  const raw = await res.json();
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as { data?: unknown }).data)
+    ? (raw as { data: BackendSessionRecord[] }).data
+    : null;
+
+  if (!Array.isArray(list) || list.length === 0) return null;
+
+  return list.map((item: BackendSessionRecord, idx: number) => {
+    const rawType = item.deviceType?.toLowerCase();
+    const normalizedType: "desktop" | "mobile" | "tablet" =
+      rawType === "mobile" ? "mobile" : rawType === "tablet" ? "tablet" : "desktop";
+    return {
+      id: item.id || `sess_remote_${idx}`,
+      deviceName: item.deviceName || (item.os ? `${item.os} Device` : "Unknown Device"),
+      browser: item.browser || "Unknown Browser",
+      os: item.os || "Unknown OS",
+      ipAddress: item.ipAddress || "127.0.0.1",
+      location: item.location || "Unknown Location",
+      lastActive: item.isCurrent
+        ? "Active Now"
+        : item.lastActiveAt
+        ? new Date(item.lastActiveAt).toLocaleString()
+        : "Recently",
+      isCurrent: Boolean(item.isCurrent),
+      deviceType: normalizedType,
+      type: normalizedType,
+    };
+  });
+}
+
 const INITIAL_SESSIONS: DeviceSession[] = [
   {
     id: "sess_curr",
@@ -77,37 +144,13 @@ export default function ActiveSessionsPage() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [isBulkRevoking, setIsBulkRevoking] = useState(false);
 
-  // Fetch active sessions from backend /api/v1/auth/sessions
+  // Fetch active sessions from NestJS backend /api/v1/auth/sessions
   const fetchSessions = useCallback(async () => {
     setIsLoading(true);
     try {
-      const res = await fetch("/api/v1/auth/sessions", {
-        headers: {
-          "Content-Type": "application/json",
-        },
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          const mapped: DeviceSession[] = data.map((item: any) => ({
-            id: item.id || `sess_${Math.random().toString(36).substring(7)}`,
-            deviceName: item.deviceName || (item.os ? `${item.os} Device` : "Unknown Device"),
-            browser: item.browser || "Unknown Browser",
-            os: item.os || "Unknown OS",
-            ipAddress: item.ipAddress || "127.0.0.1",
-            location: item.location || "Unknown Location",
-            lastActive: item.isCurrent
-              ? "Active Now"
-              : item.lastActiveAt
-              ? new Date(item.lastActiveAt).toLocaleString()
-              : "Recently",
-            isCurrent: Boolean(item.isCurrent),
-            deviceType: item.deviceType?.toLowerCase() || "desktop",
-            type: item.deviceType?.toLowerCase() || "desktop",
-          }));
-          setSessions(mapped);
-        }
+      const mapped = await loadBackendSessions();
+      if (mapped) {
+        setSessions(mapped);
       }
     } catch {
       // Graceful fallback to default session list for offline / test environments
@@ -117,8 +160,20 @@ export default function ActiveSessionsPage() {
   }, []);
 
   useEffect(() => {
-    void fetchSessions();
-  }, [fetchSessions]);
+    let active = true;
+    loadBackendSessions()
+      .then((mapped) => {
+        if (active && mapped) {
+          setSessions(mapped);
+        }
+      })
+      .catch(() => {
+        // Keep initial sessions fallback on network error
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Revoke single remote session
   const handleRevokeSession = async (sessionId: string) => {
@@ -128,8 +183,9 @@ export default function ActiveSessionsPage() {
     setRevokingId(sessionId);
 
     try {
-      await fetch(`/api/v1/auth/sessions/${sessionId}`, {
+      await fetch(`${SESSIONS_ENDPOINT}/${encodeURIComponent(sessionId)}`, {
         method: "DELETE",
+        headers: getAuthHeaders(),
       }).catch(() => null);
 
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
@@ -150,8 +206,9 @@ export default function ActiveSessionsPage() {
     const remoteCount = sessions.filter((s) => !s.isCurrent).length;
 
     try {
-      await fetch("/api/v1/auth/sessions", {
+      await fetch(SESSIONS_ENDPOINT, {
         method: "DELETE",
+        headers: getAuthHeaders(),
       }).catch(() => null);
 
       setSessions((prev) => prev.filter((s) => s.isCurrent));

@@ -184,7 +184,7 @@ describe("CodeReviewDrawer - Strict Focus Trap & Engineering Requirements", () =
       />
     );
 
-    const resolveButtons = screen.getAllByRole("button", { name: /Resolve/i });
+    const resolveButtons = screen.getAllByRole("button", { name: /^Resolve$/i });
     fireEvent.click(resolveButtons[0]);
 
     expect(onResolveComment).toHaveBeenCalledWith("comm-1");
@@ -239,5 +239,26 @@ describe("CodeReviewDrawer - Strict Focus Trap & Engineering Requirements", () =
     fireEvent.click(submitBtn);
 
     expect(onSubmitReview).toHaveBeenCalledWith("REQUEST_CHANGES", "Please address the timing attack before merge.");
+  });
+
+  it("clears pending verdict close timeout on unmount", () => {
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+
+    const { unmount } = render(
+      <CodeReviewDrawer
+        isOpen
+        onClose={onClose}
+        reviewData={mockReviewData}
+        onSubmitReview={onSubmitReview}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Submit Review" }));
+    unmount();
+
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    vi.advanceTimersByTime(400);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
