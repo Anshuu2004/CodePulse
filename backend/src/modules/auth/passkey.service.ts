@@ -15,6 +15,7 @@ import {
   createPublicKey,
   createVerify,
   randomBytes,
+  timingSafeEqual,
 } from 'crypto';
 import Redis from 'ioredis';
 import {
@@ -97,6 +98,7 @@ export interface VerifyAssertionInput {
 export interface PasskeyRedisLike {
   status?: string;
   get(key: string): Promise<string | null>;
+  getdel?(key: string): Promise<string | null>;
   set(
     key: string,
     value: string,
@@ -117,6 +119,7 @@ export class PasskeyService implements OnModuleInit, OnModuleDestroy {
   private readonly disableRedis: boolean;
 
   private redisClient: PasskeyRedisLike | null = null;
+  private readonly consumingChallengeKeys = new Set<string>();
   private readonly inMemoryChallenges = new Map<
     string,
     PendingWebAuthnChallenge
@@ -490,16 +493,24 @@ export class PasskeyService implements OnModuleInit, OnModuleDestroy {
     const authDataBuf = toBuf(input.authenticatorData);
     const sigBuf = toBuf(input.signature);
 
-    const clientData = JSON.parse(clientDataBuf.toString('utf8')) as {
+    let clientData: {
       type?: string;
       challenge?: string;
       origin?: string;
     };
+    try {
+      clientData = JSON.parse(clientDataBuf.toString('utf8'));
+    } catch {
+      throw new UnauthorizedException('Malformed assertion clientDataJSON');
+    }
 
+    if (!clientData || typeof clientData !== 'object') {
+      throw new UnauthorizedException('Malformed assertion clientDataJSON');
+    }
     if (clientData.type !== 'webauthn.get') {
       throw new UnauthorizedException('Invalid assertion clientDataJSON.type');
     }
-    if (clientData.challenge !== pending.challenge) {
+    if (!this.constantTimeEquals(clientData.challenge, pending.challenge)) {
       throw new UnauthorizedException('Assertion challenge mismatch');
     }
     const expectedOrigin = input.expectedOrigin ?? this.expectedOrigin;
@@ -594,32 +605,67 @@ export class PasskeyService implements OnModuleInit, OnModuleDestroy {
     this.inMemoryChallenges.set(key, record);
   }
 
+  private constantTimeEquals(
+    received: string | undefined,
+    expected: string,
+  ): boolean {
+    if (typeof received !== 'string') {
+      return false;
+    }
+    const receivedBuf = Buffer.from(received, 'utf8');
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (receivedBuf.length !== expectedBuf.length) {
+      return false;
+    }
+    return timingSafeEqual(receivedBuf, expectedBuf);
+  }
+
   private async consumePendingChallenge(
     userId: string,
     type: 'registration' | 'authentication',
   ): Promise<PendingWebAuthnChallenge | null> {
     const key = `webauthn:challenge:${type}:${userId}`;
-    const now = Date.now();
-
-    if (this.redisClient) {
-      try {
-        const raw = await this.redisClient.get(key);
-        if (raw) {
-          await this.redisClient.del(key);
-          const parsed = JSON.parse(raw) as PendingWebAuthnChallenge;
-          return parsed.expiresAt >= now ? parsed : null;
-        }
-      } catch {
-        // Fall through to in-memory map
-      }
-    }
-
-    const local = this.inMemoryChallenges.get(key);
-    this.inMemoryChallenges.delete(key);
-    if (!local || local.expiresAt < now) {
+    if (this.consumingChallengeKeys.has(key)) {
       return null;
     }
-    return local;
+
+    this.consumingChallengeKeys.add(key);
+    const now = Date.now();
+
+    try {
+      if (this.redisClient) {
+        try {
+          let raw: string | null = null;
+          if (typeof this.redisClient.getdel === 'function') {
+            raw = await this.redisClient.getdel(key);
+          } else {
+            raw = await this.redisClient.get(key);
+            if (raw) {
+              const deletedCount = await this.redisClient.del(key);
+              if (deletedCount === 0) {
+                return null;
+              }
+            }
+          }
+
+          if (raw) {
+            const parsed = JSON.parse(raw) as PendingWebAuthnChallenge;
+            return parsed.expiresAt >= now ? parsed : null;
+          }
+        } catch {
+          // Fall through to in-memory map
+        }
+      }
+
+      const local = this.inMemoryChallenges.get(key);
+      this.inMemoryChallenges.delete(key);
+      if (!local || local.expiresAt < now) {
+        return null;
+      }
+      return local;
+    } finally {
+      this.consumingChallengeKeys.delete(key);
+    }
   }
 }
 
