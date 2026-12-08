@@ -26,23 +26,198 @@ export interface ViewportSyncEvent {
   timestamp: number;
 }
 
+export interface MentorshipUserSummary {
+  id?: string;
+  username: string;
+  name: string | null;
+  avatar?: string | null;
+  bio?: string | null;
+}
+
+export interface MentorshipProfileRecord {
+  id?: string;
+  userId: string;
+  isMentor?: boolean;
+  isApprentice?: boolean;
+  skills: string[];
+  targetSkills?: string[];
+  timezone: string;
+  completedSessions: number;
+  totalHours: number;
+  isCertifiedMentor: boolean;
+  certifiedAt?: Date | null;
+  user?: MentorshipUserSummary;
+}
+
+export interface MatchedMentorProfile {
+  mentorId: string;
+  username: string;
+  name: string | null;
+  avatar?: string | null;
+  bio?: string | null;
+  timezone: string;
+  skills: string[];
+  completedSessions: number;
+  isCertifiedMentor: boolean;
+  matchScore: number;
+}
+
+export interface ShadowCodingSessionRecord {
+  id: string;
+  mentorId: string;
+  apprenticeId: string;
+  title?: string;
+  description?: string | null;
+  status: string;
+  driverSeat: string;
+  startedAt?: Date;
+  endedAt?: Date | null;
+  durationMinutes?: number;
+  activeFile?: string | null;
+  activeLine?: number | null;
+  activeColumn?: number | null;
+  viewportTopLine?: number | null;
+  scratchpadNotes?: string | null;
+  mentor?: MentorshipUserSummary;
+  apprentice?: MentorshipUserSummary;
+}
+
+interface MentorshipPrismaAdapter {
+  mentorshipProfile: {
+    findUnique(args: {
+      where: { userId: string };
+      include?: { user: boolean };
+    }): Promise<MentorshipProfileRecord | null>;
+    create(args: {
+      data: {
+        userId: string;
+        skills: string[];
+        targetSkills: string[];
+        timezone: string;
+      };
+      include?: { user: boolean };
+    }): Promise<MentorshipProfileRecord>;
+    update(args: {
+      where: { userId: string };
+      data: Partial<{
+        isMentor: boolean;
+        isApprentice: boolean;
+        skills: string[];
+        targetSkills: string[];
+        timezone: string;
+        completedSessions: number;
+        totalHours: number;
+        isCertifiedMentor: boolean;
+        certifiedAt: Date | null;
+      }>;
+    }): Promise<MentorshipProfileRecord>;
+    findMany(args: {
+      where: { isMentor: boolean; timezone?: string };
+      include: {
+        user: {
+          select: {
+            id: boolean;
+            username: boolean;
+            name: boolean;
+            avatar: boolean;
+            bio: boolean;
+          };
+        };
+      };
+      orderBy: { completedSessions: 'desc' };
+    }): Promise<
+      Array<MentorshipProfileRecord & { user: MentorshipUserSummary }>
+    >;
+  };
+  shadowCodingSession: {
+    create(args: {
+      data: {
+        mentorId: string;
+        apprenticeId: string;
+        title?: string;
+        description?: string;
+        status: string;
+        driverSeat: string;
+        startedAt: Date;
+      };
+      include: {
+        mentor: {
+          select: {
+            id: boolean;
+            username: boolean;
+            name: boolean;
+            avatar: boolean;
+          };
+        };
+        apprentice: {
+          select: {
+            id: boolean;
+            username: boolean;
+            name: boolean;
+            avatar: boolean;
+          };
+        };
+      };
+    }): Promise<ShadowCodingSessionRecord>;
+    findUnique(args: {
+      where: { id: string };
+      include: {
+        mentor: {
+          select: {
+            id: boolean;
+            username: boolean;
+            name: boolean;
+            avatar: boolean;
+          };
+        };
+        apprentice: {
+          select: {
+            id: boolean;
+            username: boolean;
+            name: boolean;
+            avatar: boolean;
+          };
+        };
+      };
+    }): Promise<ShadowCodingSessionRecord | null>;
+    update(args: {
+      where: { id: string };
+      data: Partial<{
+        driverSeat: string;
+        activeFile: string;
+        activeLine: number;
+        activeColumn: number;
+        viewportTopLine: number;
+        scratchpadNotes: string;
+        status: string;
+        endedAt: Date;
+        durationMinutes: number;
+      }>;
+    }): Promise<ShadowCodingSessionRecord>;
+  };
+}
+
 @Injectable()
 export class ShadowCodingService {
   private readonly logger = new Logger(ShadowCodingService.name);
 
   constructor(private readonly prisma: PrismaService) {}
 
+  private get db(): MentorshipPrismaAdapter {
+    return this.prisma as unknown as MentorshipPrismaAdapter;
+  }
+
   /**
    * Get or initialize mentorship profile
    */
-  public async getProfile(userId: string) {
-    let profile = await this.prisma.mentorshipProfile.findUnique({
+  public async getProfile(userId: string): Promise<MentorshipProfileRecord> {
+    let profile = await this.db.mentorshipProfile.findUnique({
       where: { userId },
       include: { user: true },
     });
 
     if (!profile) {
-      profile = await this.prisma.mentorshipProfile.create({
+      profile = await this.db.mentorshipProfile.create({
         data: {
           userId,
           skills: ['TypeScript', 'Node.js', 'React'],
@@ -61,7 +236,7 @@ export class ShadowCodingService {
    */
   public async updateProfile(userId: string, dto: UpdateMentorshipProfileDto) {
     await this.getProfile(userId);
-    return this.prisma.mentorshipProfile.update({
+    return this.db.mentorshipProfile.update({
       where: { userId },
       data: {
         isMentor: dto.isMentor,
@@ -77,8 +252,10 @@ export class ShadowCodingService {
    * Mentor-Apprentice Pairing Engine: matches apprentices with compatible mentors
    * Based on skill goals, timezone alignment, and mentor availability
    */
-  public async findCompatibleMentors(dto: MatchPairingDto) {
-    const mentors = await this.prisma.mentorshipProfile.findMany({
+  public async findCompatibleMentors(
+    dto: MatchPairingDto,
+  ): Promise<MatchedMentorProfile[]> {
+    const mentors = await this.db.mentorshipProfile.findMany({
       where: {
         isMentor: true,
         ...(dto.timezone ? { timezone: dto.timezone } : {}),
@@ -101,7 +278,12 @@ export class ShadowCodingService {
     return mentors
       .map((mentor) => {
         let matchScore = 70; // Base score
-        if (dto.skill && mentor.skills.some((s) => s.toLowerCase() === dto.skill?.toLowerCase())) {
+        if (
+          dto.skill &&
+          mentor.skills.some(
+            (s: string) => s.toLowerCase() === dto.skill?.toLowerCase(),
+          )
+        ) {
           matchScore += 25;
         }
         if (dto.timezone && mentor.timezone === dto.timezone) {
@@ -120,18 +302,26 @@ export class ShadowCodingService {
           matchScore,
         };
       })
-      .sort((a, b) => b.matchScore - a.matchScore);
+      .sort(
+        (a: MatchedMentorProfile, b: MatchedMentorProfile) =>
+          b.matchScore - a.matchScore,
+      );
   }
 
   /**
    * Create a new Shadow Coding Session
    */
-  public async createSession(apprenticeId: string, dto: CreateShadowSessionDto) {
+  public async createSession(
+    apprenticeId: string,
+    dto: CreateShadowSessionDto,
+  ): Promise<ShadowCodingSessionRecord> {
     if (apprenticeId === dto.mentorId) {
-      throw new BadRequestException('Cannot start a shadow mentorship session with yourself.');
+      throw new BadRequestException(
+        'Cannot start a shadow mentorship session with yourself.',
+      );
     }
 
-    return this.prisma.shadowCodingSession.create({
+    return this.db.shadowCodingSession.create({
       data: {
         mentorId: dto.mentorId,
         apprenticeId,
@@ -142,8 +332,12 @@ export class ShadowCodingService {
         startedAt: new Date(),
       },
       include: {
-        mentor: { select: { id: true, username: true, name: true, avatar: true } },
-        apprentice: { select: { id: true, username: true, name: true, avatar: true } },
+        mentor: {
+          select: { id: true, username: true, name: true, avatar: true },
+        },
+        apprentice: {
+          select: { id: true, username: true, name: true, avatar: true },
+        },
       },
     });
   }
@@ -151,36 +345,51 @@ export class ShadowCodingService {
   /**
    * Get session details
    */
-  public async getSession(sessionId: string) {
-    const session = await this.prisma.shadowCodingSession.findUnique({
+  public async getSession(
+    sessionId: string,
+  ): Promise<ShadowCodingSessionRecord> {
+    const session = await this.db.shadowCodingSession.findUnique({
       where: { id: sessionId },
       include: {
-        mentor: { select: { id: true, username: true, name: true, avatar: true } },
-        apprentice: { select: { id: true, username: true, name: true, avatar: true } },
+        mentor: {
+          select: { id: true, username: true, name: true, avatar: true },
+        },
+        apprentice: {
+          select: { id: true, username: true, name: true, avatar: true },
+        },
       },
     });
 
-    if (!session) throw new NotFoundException(`Shadow session ${sessionId} not found.`);
+    if (!session)
+      throw new NotFoundException(`Shadow session ${sessionId} not found.`);
     return session;
   }
 
   /**
    * Seamless One-Click Driver Handover: switches editor control between MENTOR and APPRENTICE
    */
-  public async handoverDriverSeat(sessionId: string, userId: string, dto: HandoverDriverSeatDto) {
+  public async handoverDriverSeat(
+    sessionId: string,
+    userId: string,
+    dto: HandoverDriverSeatDto,
+  ) {
     const session = await this.getSession(sessionId);
 
     // Only current session participants can toggle the driver seat
     if (session.mentorId !== userId && session.apprenticeId !== userId) {
-      throw new ForbiddenException('Not authorized to transfer driver seat for this session.');
+      throw new ForbiddenException(
+        'Not authorized to transfer driver seat for this session.',
+      );
     }
 
-    const updated = await this.prisma.shadowCodingSession.update({
+    const updated = await this.db.shadowCodingSession.update({
       where: { id: sessionId },
       data: { driverSeat: dto.driverSeat },
     });
 
-    this.logger.log(`Session ${sessionId}: Driver seat handed over to ${dto.driverSeat} by user ${userId}`);
+    this.logger.log(
+      `Session ${sessionId}: Driver seat handed over to ${dto.driverSeat} by user ${userId}`,
+    );
     return updated;
   }
 
@@ -194,7 +403,7 @@ export class ShadowCodingService {
   ): Promise<ViewportSyncEvent> {
     const start = Date.now();
 
-    await this.prisma.shadowCodingSession.update({
+    await this.db.shadowCodingSession.update({
       where: { id: sessionId },
       data: {
         activeFile: dto.activeFile,
@@ -223,14 +432,20 @@ export class ShadowCodingService {
   /**
    * Complete session, record mentorship hours, and issue Certified Mentor Badge upon reaching 20 sessions
    */
-  public async completeSession(sessionId: string, userId: string, durationMinutes = 60) {
+  public async completeSession(
+    sessionId: string,
+    userId: string,
+    durationMinutes = 60,
+  ) {
     const session = await this.getSession(sessionId);
     if (session.mentorId !== userId && session.apprenticeId !== userId) {
-      throw new ForbiddenException('Only session participants can complete this session.');
+      throw new ForbiddenException(
+        'Only session participants can complete this session.',
+      );
     }
 
     const endedAt = new Date();
-    const updatedSession = await this.prisma.shadowCodingSession.update({
+    const updatedSession = await this.db.shadowCodingSession.update({
       where: { id: sessionId },
       data: {
         status: 'COMPLETED',
@@ -243,21 +458,27 @@ export class ShadowCodingService {
     const mentorProfile = await this.getProfile(session.mentorId);
     const newCompletedCount = mentorProfile.completedSessions + 1;
     const additionalHours = durationMinutes / 60.0;
-    const newTotalHours = Math.round((mentorProfile.totalHours + additionalHours) * 10) / 10;
+    const newTotalHours =
+      Math.round((mentorProfile.totalHours + additionalHours) * 10) / 10;
 
     const isCertified = newCompletedCount >= 20;
 
-    await this.prisma.mentorshipProfile.update({
+    await this.db.mentorshipProfile.update({
       where: { userId: session.mentorId },
       data: {
         completedSessions: newCompletedCount,
         totalHours: newTotalHours,
         isCertifiedMentor: isCertified,
-        certifiedAt: isCertified && !mentorProfile.certifiedAt ? new Date() : mentorProfile.certifiedAt,
+        certifiedAt:
+          isCertified && !mentorProfile.certifiedAt
+            ? new Date()
+            : mentorProfile.certifiedAt,
       },
     });
 
-    this.logger.log(`Session ${sessionId} completed: ${additionalHours}h added to mentor ${session.mentorId} (Total: ${newTotalHours}h, Sessions: ${newCompletedCount})`);
+    this.logger.log(
+      `Session ${sessionId} completed: ${additionalHours}h added to mentor ${session.mentorId} (Total: ${newTotalHours}h, Sessions: ${newCompletedCount})`,
+    );
 
     return {
       session: updatedSession,
