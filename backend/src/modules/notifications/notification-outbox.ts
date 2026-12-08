@@ -1,17 +1,36 @@
-import { NotificationType, Prisma } from '@prisma/client';
+export const NOTIFICATION_TYPES = [
+  'ACHIEVEMENT',
+  'CHALLENGE',
+  'BATTLE',
+  'FRIEND',
+  'SYSTEM',
+  'LEVEL_UP',
+] as const;
+
+export type NotificationTypeValue = (typeof NOTIFICATION_TYPES)[number];
 
 export interface NotificationEvent {
   eventKey: string;
   userId: string;
-  type: NotificationType;
+  type: NotificationTypeValue;
   title: string;
   message: string;
+}
+
+export interface NotificationOutboxTx {
+  notificationOutbox: {
+    upsert(args: {
+      where: { eventKey_userId: { eventKey: string; userId: string } };
+      create: NotificationEvent;
+      update: Record<string, never>;
+    }): Promise<unknown>;
+  };
 }
 
 /** Call with the same transaction client as the business mutation. The update is
  * intentionally empty: replay must not mutate an event's original payload. */
 export function enqueueNotification(
-  tx: Prisma.TransactionClient,
+  tx: NotificationOutboxTx,
   event: NotificationEvent,
 ) {
   if (
@@ -22,7 +41,7 @@ export function enqueueNotification(
     !event.message.trim() ||
     event.message.length > 4000 ||
     !event.userId ||
-    !Object.values(NotificationType).includes(event.type)
+    !NOTIFICATION_TYPES.includes(event.type)
   ) {
     throw new Error('Invalid notification event');
   }

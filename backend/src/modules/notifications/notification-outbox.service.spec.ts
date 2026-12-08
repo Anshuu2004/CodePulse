@@ -1,7 +1,18 @@
-import { NotificationType, type Prisma } from '@prisma/client';
-import { NotificationOutboxService } from './notification-outbox.service';
-import { enqueueNotification } from './notification-outbox';
+import {
+  NotificationOutboxService,
+  type NotificationOutboxUpdateManyArgs,
+  type NotificationUpsertArgs,
+} from './notification-outbox.service';
+import {
+  enqueueNotification,
+  type NotificationOutboxTx,
+} from './notification-outbox';
 import type { PrismaService } from '../../prisma/prisma.service';
+
+const NotificationType = {
+  SYSTEM: 'SYSTEM',
+  LEVEL_UP: 'LEVEL_UP',
+} as const;
 
 function fixture(attempts = 1) {
   const row = {
@@ -15,25 +26,19 @@ function fixture(attempts = 1) {
   const tx = {
     notificationOutbox: {
       updateMany: jest
-        .fn<
-          Promise<{ count: number }>,
-          [Prisma.NotificationOutboxUpdateManyArgs]
-        >()
+        .fn<Promise<{ count: number }>, [NotificationOutboxUpdateManyArgs]>()
         .mockResolvedValue({ count: 1 }),
     },
     notification: {
       upsert: jest
-        .fn<Promise<unknown>, [Prisma.NotificationUpsertArgs]>()
+        .fn<Promise<unknown>, [NotificationUpsertArgs]>()
         .mockResolvedValue({ id: row.id, isRead: true }),
     },
   };
   const prisma = {
     notificationOutbox: {
       updateMany: jest
-        .fn<
-          Promise<{ count: number }>,
-          [Prisma.NotificationOutboxUpdateManyArgs]
-        >()
+        .fn<Promise<{ count: number }>, [NotificationOutboxUpdateManyArgs]>()
         .mockResolvedValue({ count: 1 }),
     },
     $queryRawUnsafe: jest
@@ -64,14 +69,14 @@ describe('notification outbox', () => {
       title: 'Level 2',
       message: 'Earned',
     };
-    await enqueueNotification(tx as unknown as Prisma.TransactionClient, event);
+    await enqueueNotification(tx, event);
     expect(tx.notificationOutbox.upsert).toHaveBeenCalledWith({
       where: { eventKey_userId: { eventKey: event.eventKey, userId: 'u' } },
       create: event,
       update: {},
     });
     expect(() =>
-      enqueueNotification(tx as unknown as Prisma.TransactionClient, {
+      enqueueNotification(tx as unknown as NotificationOutboxTx, {
         ...event,
         title: '',
       }),
