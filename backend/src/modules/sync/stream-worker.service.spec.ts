@@ -144,5 +144,74 @@ describe('StreamWorkerService', () => {
       );
     });
   });
+
+  describe('Concurrency Guard, Timer Cleanup & Poison-Pill DLQ (Issue #7767)', () => {
+    it('skips duplicate concurrent execution for an in-flight message ID', async () => {
+      let resolveSync!: () => void;
+      mockSyncService.syncUser.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveSync = resolve;
+          }),
+      );
+
+      const msg = {
+        id: '1700000000099-0',
+        data: { userId: 'usr-slow', source: 'webhook' },
+      };
+
+      const firstRun = worker.processMessage(msg);
+      const secondRun = worker.processMessage(msg);
+
+      expect(mockSyncService.syncUser).toHaveBeenCalledTimes(1);
+
+      resolveSync();
+      await Promise.all([firstRun, secondRun]);
+
+      expect(mockRedisStreams.xack).toHaveBeenCalledTimes(1);
+      expect(worker.getHealth().processedCount).toBe(1);
+    });
+
+    it('dead-letters and acknowledges poison-pill messages after MAX_RETRY_ATTEMPTS', async () => {
+      mockSyncService.syncUser.mockRejectedValue(new Error('Corrupt user payload'));
+
+      const msg = {
+        id: '1700000000100-0',
+        data: { userId: 'usr-poison', source: 'webhook' },
+      };
+
+      for (let i = 1; i < StreamWorkerService.MAX_RETRY_ATTEMPTS; i++) {
+        await worker.processMessage(msg);
+        expect(mockRedisStreams.xack).not.toHaveBeenCalled();
+      }
+
+      // Final retry hits MAX_RETRY_ATTEMPTS -> DLQ + XACK
+      await worker.processMessage(msg);
+
+      expect(mockRedisStreams.xadd).toHaveBeenCalledWith(
+        `${RedisStreamsService.STREAM_EVENTS_SYNC}:dlq`,
+        expect.objectContaining({
+          originalMessageId: '1700000000100-0',
+          userId: 'usr-poison',
+          attempts: StreamWorkerService.MAX_RETRY_ATTEMPTS,
+        }),
+      );
+      expect(mockRedisStreams.xack).toHaveBeenCalledWith(
+        RedisStreamsService.STREAM_EVENTS_SYNC,
+        RedisStreamsService.GROUP_WORKERS_SYNC,
+        '1700000000100-0',
+      );
+      expect(worker.getDeadLetterCount()).toBe(1);
+    });
+
+    it('clears previous autoClaimTimer when startAutoClaimLoop is called repeatedly', () => {
+      const clearSpy = jest.spyOn(global, 'clearInterval');
+      worker.startAutoClaimLoop();
+      worker.startAutoClaimLoop();
+
+      expect(clearSpy).toHaveBeenCalledTimes(1);
+      clearSpy.mockRestore();
+    });
+  });
 });
 

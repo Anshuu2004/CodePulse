@@ -33,14 +33,20 @@ export class StreamWorkerService implements OnModuleInit, OnModuleDestroy {
   private autoClaimTimer: NodeJS.Timeout | null = null;
 
   // Stream & Consumer Group Configuration
+  public static readonly MAX_RETRY_ATTEMPTS = 3;
   private readonly stream = RedisStreamsService.STREAM_EVENTS_SYNC;
   private readonly group = RedisStreamsService.GROUP_WORKERS_SYNC;
   private readonly consumerName: string;
   private readonly idleThresholdMs = 60000; // 60 seconds failover threshold
 
+  // Concurrency & Poison-Pill Protection
+  private readonly inFlightMessageIds = new Set<string>();
+  private readonly failedAttempts = new Map<string, number>();
+
   // Worker metrics
   private processedCount = 0;
   private recoveredCount = 0;
+  private deadLetterCount = 0;
   private lastActive = new Date();
 
   constructor(
@@ -122,6 +128,7 @@ export class StreamWorkerService implements OnModuleInit, OnModuleDestroy {
         }
       }
     }, delayMs);
+    this.pollTimer.unref?.();
   }
 
   /**
@@ -152,23 +159,61 @@ export class StreamWorkerService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Processes an individual stream message and sends XACK upon success.
+   * Prevents concurrent duplicate execution and dead-letters poison-pill messages.
    */
   async processMessage(msg: StreamMessage<SyncStreamEventPayload>): Promise<void> {
+    if (this.inFlightMessageIds.has(msg.id)) {
+      this.logger.debug(`Skipping duplicate concurrent execution for message '${msg.id}'`);
+      return;
+    }
+
+    this.inFlightMessageIds.add(msg.id);
     try {
-      const { userId } = msg.data;
+      const { userId } = msg.data ?? ({} as SyncStreamEventPayload);
       if (userId && this.syncService) {
         await this.syncService.syncUser(userId);
       }
 
       // Acknowledge after successful processing to guarantee at-least-once delivery
       await this.redisStreams.xack(this.stream, this.group, msg.id);
+      this.failedAttempts.delete(msg.id);
       this.processedCount++;
     } catch (err: any) {
+      const attempts = (this.failedAttempts.get(msg.id) ?? 0) + 1;
       this.logger.error(
-        `Failed processing stream message '${msg.id}' for user '${msg.data?.userId}': ${err.message}`,
+        `Failed processing stream message '${msg.id}' for user '${msg.data?.userId}' (attempt ${attempts}/${StreamWorkerService.MAX_RETRY_ATTEMPTS}): ${err.message}`,
       );
-      // Not acknowledged: message will remain pending and eligible for retry or auto-claim
+
+      if (attempts >= StreamWorkerService.MAX_RETRY_ATTEMPTS) {
+        await this.deadLetterMessage(msg, err.message, attempts);
+      } else {
+        this.failedAttempts.set(msg.id, attempts);
+      }
+    } finally {
+      this.inFlightMessageIds.delete(msg.id);
     }
+  }
+
+  private async deadLetterMessage(
+    msg: StreamMessage<SyncStreamEventPayload>,
+    errorMessage: string,
+    attempts: number,
+  ): Promise<void> {
+    try {
+      await this.redisStreams.xadd(`${this.stream}:dlq`, {
+        originalMessageId: msg.id,
+        userId: msg.data?.userId || '',
+        error: errorMessage,
+        attempts,
+        deadLetteredAt: Date.now(),
+      });
+    } catch (dlqErr: any) {
+      this.logger.warn(`Failed writing message '${msg.id}' to DLQ: ${dlqErr.message}`);
+    }
+
+    await this.redisStreams.xack(this.stream, this.group, msg.id);
+    this.failedAttempts.delete(msg.id);
+    this.deadLetterCount++;
   }
 
   /**
@@ -176,6 +221,11 @@ export class StreamWorkerService implements OnModuleInit, OnModuleDestroy {
    * and auto-claims them via XCLAIM.
    */
   startAutoClaimLoop(): void {
+    if (this.autoClaimTimer) {
+      clearInterval(this.autoClaimTimer);
+      this.autoClaimTimer = null;
+    }
+
     this.autoClaimTimer = setInterval(async () => {
       if (!this.isRunning) {
         return;
@@ -186,6 +236,7 @@ export class StreamWorkerService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Auto-claim loop failed: ${err.message}`);
       }
     }, 30000); // Check every 30 seconds
+    this.autoClaimTimer.unref?.();
   }
 
   /**
@@ -239,6 +290,10 @@ export class StreamWorkerService implements OnModuleInit, OnModuleDestroy {
       recoveredCount: this.recoveredCount,
       lastActive: this.lastActive,
     };
+  }
+
+  getDeadLetterCount(): number {
+    return this.deadLetterCount;
   }
 
   getConsumerName(): string {
