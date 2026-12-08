@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -38,6 +43,154 @@ export interface WebhookDeliveryResult {
   error?: string;
 }
 
+export interface WebhookSubscriptionRecord {
+  id: string;
+  userId?: string | null;
+  url: string;
+  secret: string;
+  description?: string | null;
+  events: string[];
+  status?: string;
+  isActive?: boolean;
+  consecutiveFailures: number;
+  createdAt?: Date;
+  updatedAt?: Date;
+  deliveries?: WebhookDeliveryLogRecord[];
+  _count?: { deliveries: number };
+}
+
+export interface WebhookDeliveryLogRecord {
+  id: string;
+  subscriptionId: string;
+  event: string;
+  payload: Record<string, unknown>;
+  status?: string;
+  statusCode?: number | null;
+  latencyMs?: number | null;
+  responseBody?: string | null;
+  error?: string | null;
+  attemptCount?: number;
+  maxAttempts?: number;
+  isDeadLetter?: boolean;
+  dlqReason?: string | null;
+  nextRetryAt?: Date | null;
+  deliveredAt?: Date | null;
+  createdAt?: Date;
+  updatedAt?: Date;
+  subscription?: WebhookSubscriptionRecord;
+}
+
+interface WebhookPrismaAdapter {
+  webhookSubscription: {
+    create(args: {
+      data: {
+        userId?: string;
+        url: string;
+        secret: string;
+        description?: string;
+        events: string[];
+        isActive: boolean;
+        consecutiveFailures: number;
+      };
+    }): Promise<WebhookSubscriptionRecord>;
+    findMany(args: {
+      where: Record<string, unknown>;
+      orderBy?: { createdAt: 'desc' };
+      include?: { _count: { select: { deliveries: boolean } } };
+    }): Promise<WebhookSubscriptionRecord[]>;
+    findUnique(args: {
+      where: { id: string };
+      include?: {
+        deliveries: { take: number; orderBy: { createdAt: 'desc' } };
+      };
+      select?: { consecutiveFailures: boolean };
+    }): Promise<WebhookSubscriptionRecord | null>;
+    update(args: {
+      where: { id: string };
+      data: Partial<{
+        url: string;
+        secret: string;
+        description: string;
+        events: string[];
+        status: string;
+        isActive: boolean;
+        consecutiveFailures: number;
+      }>;
+    }): Promise<WebhookSubscriptionRecord>;
+    delete(args: { where: { id: string } }): Promise<WebhookSubscriptionRecord>;
+  };
+  webhookDeliveryLog: {
+    create(args: {
+      data: {
+        subscriptionId: string;
+        event: string;
+        payload: Record<string, unknown>;
+        status: string;
+        attemptCount: number;
+        maxAttempts: number;
+      };
+    }): Promise<WebhookDeliveryLogRecord>;
+    update(args: {
+      where: { id: string };
+      data: Partial<{
+        status: string;
+        statusCode: number | null;
+        latencyMs: number;
+        responseBody: string;
+        error: string | null;
+        attemptCount: number;
+        deliveredAt: Date;
+        nextRetryAt: Date;
+        isDeadLetter: boolean;
+        dlqReason: string | null;
+      }>;
+    }): Promise<WebhookDeliveryLogRecord>;
+    findUnique(args: {
+      where: { id: string };
+      include?: { subscription: boolean };
+    }): Promise<
+      | (WebhookDeliveryLogRecord & { subscription: WebhookSubscriptionRecord })
+      | null
+    >;
+    findMany(args: {
+      where: Record<string, unknown>;
+      take?: number;
+      orderBy: { createdAt: 'desc' } | { updatedAt: 'desc' };
+      include: { subscription: boolean };
+    }): Promise<WebhookDeliveryLogRecord[]>;
+  };
+  webhookDelivery?: {
+    create(args: {
+      data: {
+        id: string;
+        subscriptionId: string;
+        event: string;
+        payload: Record<string, unknown>;
+        attempt: number;
+      };
+    }): Promise<unknown>;
+    upsert(args: {
+      where: { id: string };
+      create: {
+        id: string;
+        subscriptionId: string;
+        event: string;
+        payload: Record<string, unknown>;
+        statusCode: number | null;
+        responseBody: string | null;
+        durationMs: number;
+        attempt: number;
+      };
+      update: {
+        statusCode: number | null;
+        responseBody: string | null;
+        durationMs: number;
+        attempt: number;
+      };
+    }): Promise<unknown>;
+  };
+}
+
 @Injectable()
 export class WebhookDispatcherService {
   private readonly logger = new Logger(WebhookDispatcherService.name);
@@ -49,11 +202,19 @@ export class WebhookDispatcherService {
     private readonly webhookQueue?: Queue,
   ) {}
 
+  private get db(): WebhookPrismaAdapter {
+    return this.prisma as unknown as WebhookPrismaAdapter;
+  }
+
   /**
    * Generates cryptographic HMAC-SHA256 signature for outgoing webhook payload
    */
-  public generateHmacSignature(payload: string | Record<string, unknown>, secret: string): string {
-    const rawPayload = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  public generateHmacSignature(
+    payload: string | Record<string, unknown>,
+    secret: string,
+  ): string {
+    const rawPayload =
+      typeof payload === 'string' ? payload : JSON.stringify(payload);
     return crypto
       .createHmac('sha256', secret)
       .update(rawPayload, 'utf8')
@@ -63,7 +224,10 @@ export class WebhookDispatcherService {
   /**
    * Calculates exponential backoff delay with jitter (attempts at 1m, 5m, 15m, 1h, 6h)
    */
-  public calculateNextRetryDelay(attemptIndex: number, withJitter = true): number {
+  public calculateNextRetryDelay(
+    attemptIndex: number,
+    withJitter = true,
+  ): number {
     const clampedIndex = Math.min(attemptIndex, RETRY_DELAYS_MS.length - 1);
     const baseDelay = RETRY_DELAYS_MS[clampedIndex];
 
@@ -77,8 +241,14 @@ export class WebhookDispatcherService {
   /**
    * Calculates BullMQ queue exponential backoff delay (10s, 30s, 2m, 10m)
    */
-  public calculateQueueBackoffDelay(attemptIndex: number, withJitter = false): number {
-    const clampedIndex = Math.min(attemptIndex, EXPONENTIAL_BACKOFF_DELAYS_MS.length - 1);
+  public calculateQueueBackoffDelay(
+    attemptIndex: number,
+    withJitter = false,
+  ): number {
+    const clampedIndex = Math.min(
+      attemptIndex,
+      EXPONENTIAL_BACKOFF_DELAYS_MS.length - 1,
+    );
     const baseDelay = EXPONENTIAL_BACKOFF_DELAYS_MS[clampedIndex];
 
     if (!withJitter) return baseDelay;
@@ -90,9 +260,13 @@ export class WebhookDispatcherService {
   /**
    * Create new webhook subscription
    */
-  public async createSubscription(userId: string | undefined, dto: CreateWebhookSubscriptionDto) {
-    const secret = dto.secret || `whsec_${crypto.randomBytes(24).toString('hex')}`;
-    return this.prisma.webhookSubscription.create({
+  public async createSubscription(
+    userId: string | undefined,
+    dto: CreateWebhookSubscriptionDto,
+  ) {
+    const secret =
+      dto.secret || `whsec_${crypto.randomBytes(24).toString('hex')}`;
+    return this.db.webhookSubscription.create({
       data: {
         userId,
         url: dto.url,
@@ -109,7 +283,7 @@ export class WebhookDispatcherService {
    * List all subscriptions for a user
    */
   public async listSubscriptions(userId?: string) {
-    return this.prisma.webhookSubscription.findMany({
+    return this.db.webhookSubscription.findMany({
       where: userId ? { userId } : {},
       orderBy: { createdAt: 'desc' },
       include: {
@@ -124,7 +298,7 @@ export class WebhookDispatcherService {
    * Get single subscription
    */
   public async getSubscription(id: string) {
-    const sub = await this.prisma.webhookSubscription.findUnique({
+    const sub = await this.db.webhookSubscription.findUnique({
       where: { id },
       include: {
         deliveries: {
@@ -133,16 +307,20 @@ export class WebhookDispatcherService {
         },
       },
     });
-    if (!sub) throw new NotFoundException(`Webhook subscription ${id} not found`);
+    if (!sub)
+      throw new NotFoundException(`Webhook subscription ${id} not found`);
     return sub;
   }
 
   /**
    * Update subscription
    */
-  public async updateSubscription(id: string, dto: UpdateWebhookSubscriptionDto) {
+  public async updateSubscription(
+    id: string,
+    dto: UpdateWebhookSubscriptionDto,
+  ) {
     await this.getSubscription(id);
-    return this.prisma.webhookSubscription.update({
+    return this.db.webhookSubscription.update({
       where: { id },
       data: {
         url: dto.url,
@@ -159,14 +337,14 @@ export class WebhookDispatcherService {
    */
   public async deleteSubscription(id: string) {
     await this.getSubscription(id);
-    return this.prisma.webhookSubscription.delete({ where: { id } });
+    return this.db.webhookSubscription.delete({ where: { id } });
   }
 
   /**
    * Dispatches an event to all matching active webhook subscriptions
    */
   public async dispatchEvent(dto: DispatchWebhookDto, userId?: string) {
-    const subscriptions = await this.prisma.webhookSubscription.findMany({
+    const subscriptions = await this.db.webhookSubscription.findMany({
       where: {
         status: 'ACTIVE',
         isActive: { not: false },
@@ -175,71 +353,82 @@ export class WebhookDispatcherService {
     });
 
     const matchingSubs = subscriptions.filter(
-      (sub) => sub.events.includes('*') || sub.events.includes(dto.event),
+      (sub: WebhookSubscriptionRecord) =>
+        sub.events.includes('*') || sub.events.includes(dto.event),
     );
 
-    const deliveryPromises = matchingSubs.map(async (sub) => {
-      // Create initial delivery record
-      const delivery = await this.prisma.webhookDeliveryLog.create({
-        data: {
-          subscriptionId: sub.id,
-          event: dto.event,
-          payload: dto.payload as any,
-          status: 'PENDING',
-          attemptCount: 0,
-          maxAttempts: 5,
-        },
-      });
-
-      if (this.prisma?.webhookDelivery) {
-        try {
-          await this.prisma.webhookDelivery.create({
-            data: {
-              id: delivery.id,
-              subscriptionId: sub.id,
-              event: dto.event,
-              payload: dto.payload as any,
-              attempt: 1,
-            },
-          });
-        } catch {
-          // non-blocking
-        }
-      }
-
-      if (this.webhookQueue) {
-        await this.webhookQueue.add(
-          'deliver',
-          {
-            deliveryId: delivery.id,
+    const deliveryPromises = matchingSubs.map(
+      async (sub: WebhookSubscriptionRecord) => {
+        // Create initial delivery record
+        const delivery = await this.db.webhookDeliveryLog.create({
+          data: {
             subscriptionId: sub.id,
-            targetUrl: sub.url,
-            secret: sub.secret,
             event: dto.event,
             payload: dto.payload,
-            attempt: 0,
+            status: 'PENDING',
+            attemptCount: 0,
+            maxAttempts: 5,
           },
-          {
-            attempts: 5,
-            backoff: {
-              type: 'exponential',
-              delay: 10_000,
+        });
+
+        if (this.db.webhookDelivery) {
+          try {
+            await this.db.webhookDelivery.create({
+              data: {
+                id: delivery.id,
+                subscriptionId: sub.id,
+                event: dto.event,
+                payload: dto.payload,
+                attempt: 1,
+              },
+            });
+          } catch {
+            // non-blocking
+          }
+        }
+
+        if (this.webhookQueue) {
+          await this.webhookQueue.add(
+            'deliver',
+            {
+              deliveryId: delivery.id,
+              subscriptionId: sub.id,
+              targetUrl: sub.url,
+              secret: sub.secret,
+              event: dto.event,
+              payload: dto.payload,
+              attempt: 0,
             },
-            removeOnComplete: 1000,
-            removeOnFail: 5000,
-          },
+            {
+              attempts: 5,
+              backoff: {
+                type: 'exponential',
+                delay: 10_000,
+              },
+              removeOnComplete: 1000,
+              removeOnFail: 5000,
+            },
+          );
+
+          return {
+            deliveryId: delivery.id,
+            subscriptionId: sub.id,
+            queued: true,
+            event: dto.event,
+          };
+        }
+
+        return this.executeDelivery(
+          sub.id,
+          delivery.id,
+          sub.url,
+          sub.secret,
+          dto.event,
+          dto.payload,
+          0,
         );
-
-        return {
-          deliveryId: delivery.id,
-          subscriptionId: sub.id,
-          queued: true,
-          event: dto.event,
-        };
-      }
-
-      return this.executeDelivery(sub.id, delivery.id, sub.url, sub.secret, dto.event, dto.payload, 0);
-    });
+      },
+    );
 
     return Promise.all(deliveryPromises);
   }
@@ -288,13 +477,25 @@ export class WebhookDispatcherService {
         success: isSuccess,
         statusCode: response.status,
         latencyMs,
-        responseBody: typeof response.data === 'string' ? response.data : JSON.stringify(response.data),
+        responseBody:
+          typeof response.data === 'string'
+            ? response.data
+            : JSON.stringify(response.data),
       };
-    } catch (err: any) {
+    } catch (err: unknown) {
       const latencyMs = Date.now() - startTime;
-      const statusCode = err.response?.status;
-      const responseBody = err.response?.data
-        ? (typeof err.response.data === 'string' ? err.response.data : JSON.stringify(err.response.data))
+      const errObj =
+        typeof err === 'object' && err !== null
+          ? (err as {
+              response?: { status?: number; data?: unknown };
+              message?: string;
+            })
+          : {};
+      const statusCode = errObj.response?.status;
+      const responseBody = errObj.response?.data
+        ? typeof errObj.response.data === 'string'
+          ? errObj.response.data
+          : JSON.stringify(errObj.response.data)
         : undefined;
 
       result = {
@@ -302,13 +503,13 @@ export class WebhookDispatcherService {
         statusCode,
         latencyMs,
         responseBody,
-        error: err.message || 'Network delivery failure',
+        error: errObj.message || 'Network delivery failure',
       };
     }
 
     // Update log state in database
     if (result.success) {
-      await this.prisma.webhookDeliveryLog.update({
+      await this.db.webhookDeliveryLog.update({
         where: { id: deliveryId },
         data: {
           status: 'SUCCESS',
@@ -323,7 +524,7 @@ export class WebhookDispatcherService {
 
       // Reset consecutive delivery failures on success
       try {
-        await this.prisma.webhookSubscription.update({
+        await this.db.webhookSubscription.update({
           where: { id: subscriptionId },
           data: { consecutiveFailures: 0 },
         });
@@ -331,22 +532,27 @@ export class WebhookDispatcherService {
         // non-blocking
       }
 
-      this.logger.log(`Webhook delivery ${deliveryId} succeeded [${result.statusCode}] in ${result.latencyMs}ms`);
+      this.logger.log(
+        `Webhook delivery ${deliveryId} succeeded [${result.statusCode}] in ${result.latencyMs}ms`,
+      );
     } else {
       // Increment consecutive failures and auto-deactivate after 50 consecutive failures
       try {
-        const sub = await this.prisma.webhookSubscription.findUnique({
+        const sub = await this.db.webhookSubscription.findUnique({
           where: { id: subscriptionId },
           select: { consecutiveFailures: true },
         });
         const consecutiveFailures = (sub?.consecutiveFailures ?? 0) + 1;
-        const shouldDeactivate = consecutiveFailures >= CONSECUTIVE_FAILURE_THRESHOLD;
+        const shouldDeactivate =
+          consecutiveFailures >= CONSECUTIVE_FAILURE_THRESHOLD;
 
-        await this.prisma.webhookSubscription.update({
+        await this.db.webhookSubscription.update({
           where: { id: subscriptionId },
           data: {
             consecutiveFailures,
-            ...(shouldDeactivate ? { isActive: false, status: 'DISABLED' } : {}),
+            ...(shouldDeactivate
+              ? { isActive: false, status: 'DISABLED' }
+              : {}),
           },
         });
 
@@ -362,7 +568,7 @@ export class WebhookDispatcherService {
       // Check if attempts exhausted -> send to Dead-Letter Queue (DLQ)
       const maxAttempts = 5;
       if (currentAttempt >= maxAttempts) {
-        await this.prisma.webhookDeliveryLog.update({
+        await this.db.webhookDeliveryLog.update({
           where: { id: deliveryId },
           data: {
             status: 'DEAD_LETTER',
@@ -375,13 +581,15 @@ export class WebhookDispatcherService {
             dlqReason: `Exhausted ${maxAttempts} delivery attempts. Last error: ${result.error}`,
           },
         });
-        this.logger.error(`Webhook delivery ${deliveryId} moved to DLQ after ${currentAttempt} attempts`);
+        this.logger.error(
+          `Webhook delivery ${deliveryId} moved to DLQ after ${currentAttempt} attempts`,
+        );
       } else {
         // Schedule next retry with exponential backoff & jitter
         const delayMs = this.calculateNextRetryDelay(currentAttempt - 1);
         const nextRetryAt = new Date(Date.now() + delayMs);
 
-        await this.prisma.webhookDeliveryLog.update({
+        await this.db.webhookDeliveryLog.update({
           where: { id: deliveryId },
           data: {
             status: 'RETRYING',
@@ -394,20 +602,22 @@ export class WebhookDispatcherService {
             isDeadLetter: false,
           },
         });
-        this.logger.warn(`Webhook delivery ${deliveryId} failed. Retry #${currentAttempt} scheduled at ${nextRetryAt.toISOString()}`);
+        this.logger.warn(
+          `Webhook delivery ${deliveryId} failed. Retry #${currentAttempt} scheduled at ${nextRetryAt.toISOString()}`,
+        );
       }
     }
 
     // Also record into WebhookDelivery model if present
-    if (this.prisma?.webhookDelivery) {
+    if (this.db.webhookDelivery) {
       try {
-        await this.prisma.webhookDelivery.upsert({
+        await this.db.webhookDelivery.upsert({
           where: { id: deliveryId },
           create: {
             id: deliveryId,
             subscriptionId,
             event,
-            payload: payload as any,
+            payload,
             statusCode: result.statusCode ?? null,
             responseBody: result.responseBody?.slice(0, 1000) ?? null,
             durationMs: result.latencyMs,
@@ -455,15 +665,16 @@ export class WebhookDispatcherService {
    * One-click redelivery of a failed or DLQ webhook delivery
    */
   public async redeliverWebhook(deliveryId: string) {
-    const delivery = await this.prisma.webhookDeliveryLog.findUnique({
+    const delivery = await this.db.webhookDeliveryLog.findUnique({
       where: { id: deliveryId },
       include: { subscription: true },
     });
 
-    if (!delivery) throw new NotFoundException(`Delivery record ${deliveryId} not found`);
+    if (!delivery)
+      throw new NotFoundException(`Delivery record ${deliveryId} not found`);
 
     // Reset DLQ status and attempt count for manual replay
-    await this.prisma.webhookDeliveryLog.update({
+    await this.db.webhookDeliveryLog.update({
       where: { id: deliveryId },
       data: {
         status: 'PENDING',
@@ -479,7 +690,7 @@ export class WebhookDispatcherService {
       delivery.subscription.url,
       delivery.subscription.secret,
       delivery.event,
-      delivery.payload as Record<string, unknown>,
+      delivery.payload,
       0, // restart attempt count
     );
   }
@@ -488,9 +699,9 @@ export class WebhookDispatcherService {
    * Move failed delivery explicitly to Dead Letter Queue
    */
   public async moveToDeadLetterQueue(deliveryId: string, errorReason: string) {
-    if (!this.prisma?.webhookDeliveryLog) return;
+    if (!this.db.webhookDeliveryLog) return;
     try {
-      await this.prisma.webhookDeliveryLog.update({
+      await this.db.webhookDeliveryLog.update({
         where: { id: deliveryId },
         data: {
           status: 'DEAD_LETTER',
@@ -508,7 +719,7 @@ export class WebhookDispatcherService {
    * Get Dead-Letter Queue (DLQ) entries
    */
   public async getDeadLetterQueue(userId?: string) {
-    return this.prisma.webhookDeliveryLog.findMany({
+    return this.db.webhookDeliveryLog.findMany({
       where: {
         isDeadLetter: true,
         ...(userId ? { subscription: { userId } } : {}),
@@ -524,7 +735,7 @@ export class WebhookDispatcherService {
    * Get delivery logs for a subscription or overall dashboard
    */
   public async getDeliveryLogs(subscriptionId?: string, limit = 50) {
-    return this.prisma.webhookDeliveryLog.findMany({
+    return this.db.webhookDeliveryLog.findMany({
       where: subscriptionId ? { subscriptionId } : {},
       take: limit,
       orderBy: { createdAt: 'desc' },
