@@ -8,6 +8,10 @@ import {
   UseGuards,
   Request,
   Optional,
+  ForbiddenException,
+  UnauthorizedException,
+  BadRequestException,
+  NotFoundException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { ChallengesService } from './challenges.service';
@@ -30,7 +34,8 @@ export class ChallengesController {
     private readonly challengesService: ChallengesService,
     private readonly difficultyCalibratorService: DifficultyCalibratorService,
     private readonly testGeneratorService: TestGeneratorService,
-    @Optional() private readonly problemAuthoringService?: ProblemAuthoringService,
+    @Optional()
+    private readonly problemAuthoringService?: ProblemAuthoringService,
   ) {}
 
   @Get('active')
@@ -61,7 +66,8 @@ export class ChallengesController {
     if (!this.problemAuthoringService) {
       throw new Error('ProblemAuthoringService is not available');
     }
-    const authorId = req.user?.id || dto.authorId;
+    const authorId = req.user?.id;
+    if (!authorId) throw new UnauthorizedException();
     return this.problemAuthoringService.submitProblem({
       ...dto,
       authorId,
@@ -86,45 +92,82 @@ export class ChallengesController {
   }
 
   @Get('author/problems')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiOperation({ summary: 'List all community authored problems' })
-  async listAuthoredProblems(@Query('authorId') authorId?: string) {
+  async listAuthoredProblems(
+    @Request() req: { user: { id: string } },
+    @Query('authorId') authorId?: string,
+  ) {
     if (!this.problemAuthoringService) {
       throw new Error('ProblemAuthoringService is not available');
     }
-    return this.problemAuthoringService.listAuthoredProblems(authorId);
+    if (!req.user?.id) throw new UnauthorizedException();
+    if (authorId && authorId !== req.user.id) throw new ForbiddenException();
+    return this.problemAuthoringService.listAuthoredProblems(req.user.id);
   }
 
   @Get('author/problems/:problemId')
-  @ApiOperation({ summary: 'Get details, fuzz report, and quality score of an authored problem' })
-  async getAuthoredProblem(@Param('problemId') problemId: string) {
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Get details, fuzz report, and quality score of an authored problem',
+  })
+  async getAuthoredProblem(
+    @Param('problemId') problemId: string,
+    @Request() req: { user: { id: string } },
+  ) {
     if (!this.problemAuthoringService) {
       throw new Error('ProblemAuthoringService is not available');
     }
-    const problem = this.problemAuthoringService.getAuthoredProblem(problemId);
+    if (!req.user?.id) throw new UnauthorizedException();
+    const problem = await this.problemAuthoringService.getAuthoredProblem(
+      problemId,
+      req.user.id,
+    );
     if (!problem) {
-      throw new Error(`Authored problem '${problemId}' not found`);
+      throw new NotFoundException('Authored problem not found');
     }
     return problem;
   }
 
   @Post('author/problems/:problemId/royalty')
-  @ApiOperation({ summary: 'Award author XP royalty when their problem is used in official battle' })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Award author XP royalty when their problem is used in official battle',
+  })
   async awardAuthorRoyalty(
     @Param('problemId') problemId: string,
     @Body() dto: AwardAuthorRoyaltyDto,
+    @Request() req: { user: { id: string } },
   ) {
     if (!this.problemAuthoringService) {
       throw new Error('ProblemAuthoringService is not available');
     }
+    if (!req.user?.id) throw new UnauthorizedException();
+    if (
+      dto.royaltyAmount !== undefined &&
+      dto.royaltyAmount !== ProblemAuthoringService.DEFAULT_ROYALTY_XP
+    )
+      throw new BadRequestException(
+        'Public royalty requests use the configured fixed amount',
+      );
     return this.problemAuthoringService.awardAuthorRoyalty(
       problemId,
       dto.battleId,
-      dto.royaltyAmount,
+      ProblemAuthoringService.DEFAULT_ROYALTY_XP,
+      req.user.id,
     );
   }
 
   @Get(':id/difficulty')
-  @ApiOperation({ summary: 'Get Glicko-2 dynamic difficulty rating and pass-rate metrics for a challenge' })
+  @ApiOperation({
+    summary:
+      'Get Glicko-2 dynamic difficulty rating and pass-rate metrics for a challenge',
+  })
   async getChallengeDifficulty(@Param('id') challengeId: string) {
     return this.difficultyCalibratorService.getDifficultyMetrics(challengeId);
   }
@@ -132,7 +175,10 @@ export class ChallengesController {
   @Post(':id/submission')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Record a challenge attempt and dynamically calibrate Glicko-2 difficulty' })
+  @ApiOperation({
+    summary:
+      'Record a challenge attempt and dynamically calibrate Glicko-2 difficulty',
+  })
   async recordChallengeSubmission(
     @Request() req: any,
     @Param('id') challengeId: string,
@@ -150,7 +196,10 @@ export class ChallengesController {
   }
 
   @Post('calibrate')
-  @ApiOperation({ summary: 'Trigger batch/nightly Glicko-2 difficulty calibration across all challenges (Admin/Dev)' })
+  @ApiOperation({
+    summary:
+      'Trigger batch/nightly Glicko-2 difficulty calibration across all challenges (Admin/Dev)',
+  })
   async triggerDifficultyCalibration() {
     return this.difficultyCalibratorService.runNightlyCalibration();
   }
@@ -175,7 +224,9 @@ export class ChallengesController {
   }
 
   @Post('trigger')
-  @ApiOperation({ summary: 'Trigger generation of daily challenges (Admin/Dev)' })
+  @ApiOperation({
+    summary: 'Trigger generation of daily challenges (Admin/Dev)',
+  })
   async triggerDailyChallenges() {
     await this.challengesService.generateDailyChallenges();
     return { success: true, message: 'Daily challenges generated' };
@@ -183,7 +234,8 @@ export class ChallengesController {
 
   @Post(':id/synthesize-tests')
   @ApiOperation({
-    summary: 'Synthesize boundary condition Vitest suite for a coding challenge',
+    summary:
+      'Synthesize boundary condition Vitest suite for a coding challenge',
   })
   async synthesizeChallengeTests(
     @Param('id') challengeId: string,
@@ -191,7 +243,9 @@ export class ChallengesController {
   ) {
     return this.testGeneratorService.synthesizeAndVerifyTestSuite({
       challengeId,
-      sourceCode: body?.sourceCode ?? 'export function solve(nums: number[]): number { return nums.length; }',
+      sourceCode:
+        body?.sourceCode ??
+        'export function solve(nums: number[]): number { return nums.length; }',
     });
   }
 }

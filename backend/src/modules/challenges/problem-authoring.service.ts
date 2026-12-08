@@ -4,19 +4,23 @@ import {
   Optional,
   BadRequestException,
   NotFoundException,
+  ForbiddenException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import * as vm from 'node:vm';
+import { randomUUID, createHash } from 'node:crypto';
 import * as ts from 'typescript';
-import { ChallengeType, Difficulty } from '@prisma/client';
+import {
+  ChallengeType,
+  Difficulty,
+  Prisma,
+  type AuthoredProblem,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { XpService } from '../xp/xp.service';
 
 export type ProblemStatus =
-  | 'DRAFT'
-  | 'VERIFYING'
-  | 'APPROVED'
-  | 'REJECTED'
-  | 'PUBLISHED';
+  'DRAFT' | 'VERIFYING' | 'APPROVED' | 'REJECTED' | 'PUBLISHED';
 
 export type FuzzCategory =
   | 'EMPTY_STRING'
@@ -144,12 +148,6 @@ export interface RoyaltyAwardResult {
 export class ProblemAuthoringService {
   private readonly logger = new Logger(ProblemAuthoringService.name);
 
-  // In-memory catalog of authored problems (persisting lifecycle & metrics)
-  private readonly authoredProblems = new Map<string, AuthoredProblemRecord>();
-
-  // Lookup map: challengeId -> authoredProblemId
-  private readonly challengeToProblemMap = new Map<string, string>();
-
   public static readonly TARGET_FUZZ_CASES = 1000;
   public static readonly MAX_EXECUTION_TIMEOUT_MS = 1000;
   public static readonly MIN_APPROVAL_SCORE = 70;
@@ -186,7 +184,18 @@ export class ProblemAuthoringService {
       throw new BadRequestException('authorId is required.');
     }
 
-    const problemId = `prob_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    if (!this.prisma)
+      throw new ServiceUnavailableException(
+        'Durable problem storage is unavailable',
+      );
+    if (
+      dto.initialXpReward !== undefined &&
+      (!Number.isInteger(dto.initialXpReward) ||
+        dto.initialXpReward < 1 ||
+        dto.initialXpReward > 2147483647)
+    )
+      throw new BadRequestException('Invalid initial XP reward');
+    const problemId = randomUUID();
     const difficulty = dto.difficulty || Difficulty.MEDIUM;
     const category = dto.category || 'ALGORITHMS';
 
@@ -205,61 +214,34 @@ export class ProblemAuthoringService {
     // 2. Score problem quality
     const qualityScore = this.scoreProblemQuality(dto, fuzzingResult);
 
-    // 3. Determine status
-    let status: ProblemStatus = qualityScore.isApproved
-      ? 'APPROVED'
-      : 'REJECTED';
-    let publishedChallengeId: string | undefined;
-
-    // 4. Auto-publish if approved
-    if (qualityScore.isApproved) {
-      try {
-        publishedChallengeId = await this.publishToCatalog(
-          dto,
+    const record = await this.prisma.$transaction(async (tx) => {
+      // The association and the published challenge commit together; no simulated success.
+      const publishedChallengeId = qualityScore.isApproved
+        ? await this.publishToCatalog(tx, dto, difficulty, category)
+        : null;
+      const json = (value: unknown) =>
+        JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+      return tx.authoredProblem.create({
+        data: {
+          id: problemId,
+          title: dto.title.trim(),
+          description: dto.description.trim(),
+          authorId: dto.authorId,
           difficulty,
           category,
-        );
-        status = 'PUBLISHED';
-        this.challengeToProblemMap.set(publishedChallengeId, problemId);
-        this.logger.log(
-          `Successfully auto-published authored problem '${dto.title}' as Challenge ID '${publishedChallengeId}'`,
-        );
-      } catch (err: any) {
-        this.logger.warn(
-          `Auto-publishing to database failed, using in-memory catalog: ${err.message}`,
-        );
-        publishedChallengeId = `challenge_pub_${Date.now()}`;
-        status = 'PUBLISHED';
-        this.challengeToProblemMap.set(publishedChallengeId, problemId);
-      }
-    } else {
-      this.logger.warn(
-        `Problem '${dto.title}' rejected. Reasons: ${qualityScore.rejectionReasons.join('; ')}`,
-      );
-    }
-
-    const record: AuthoredProblemRecord = {
-      id: problemId,
-      title: dto.title.trim(),
-      description: dto.description.trim(),
-      authorId: dto.authorId,
-      difficulty,
-      category,
-      referenceSolution: dto.referenceSolution,
-      testGeneratorScript: dto.testGeneratorScript,
-      validationSchema: dto.validationSchema,
-      status,
-      fuzzingResult,
-      qualityScore,
-      publishedChallengeId,
-      usageCount: 0,
-      royaltiesAwarded: 0,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-
-    this.authoredProblems.set(problemId, record);
-    return record;
+          referenceSolution: dto.referenceSolution,
+          testGeneratorScript: dto.testGeneratorScript,
+          ...(dto.validationSchema
+            ? { validationSchema: json(dto.validationSchema) }
+            : {}),
+          status: publishedChallengeId ? 'PUBLISHED' : 'REJECTED',
+          fuzzingResult: json(fuzzingResult),
+          qualityScore: json(qualityScore),
+          publishedChallengeId,
+        },
+      });
+    });
+    return this.toRecord(record);
   }
 
   /**
@@ -272,7 +254,9 @@ export class ProblemAuthoringService {
     count = 100,
   ): Promise<FuzzingResult> {
     if (!referenceSolution || !referenceSolution.trim()) {
-      throw new BadRequestException('Reference solution is required for fuzz preview.');
+      throw new BadRequestException(
+        'Reference solution is required for fuzz preview.',
+      );
     }
     return this.executePropertyFuzzing(
       referenceSolution,
@@ -323,7 +307,11 @@ export class ProblemAuthoringService {
     }
 
     // 2. Generate test cases
-    const testCases = this.generateEdgeCases(schema, customGenerator, targetCount);
+    const testCases = this.generateEdgeCases(
+      schema,
+      customGenerator,
+      targetCount,
+    );
 
     // 3. Compile VM Script
     const wrappedCode = `
@@ -355,7 +343,9 @@ export class ProblemAuthoringService {
 
     let script: vm.Script;
     try {
-      script = new vm.Script(wrappedCode, { filename: 'reference-solution.js' });
+      script = new vm.Script(wrappedCode, {
+        filename: 'reference-solution.js',
+      });
     } catch (syntaxErr: any) {
       return {
         totalCasesExecuted: 0,
@@ -420,9 +410,12 @@ export class ProblemAuthoringService {
     // 4. Run test cases sequentially in sandboxed VM
     for (const tc of testCases) {
       // Mark coverage
-      if (tc.category === 'EMPTY_STRING') edgeCoverage.emptyStringsTested = true;
-      if (tc.category === 'NEGATIVE_NUMBER') edgeCoverage.negativeNumbersTested = true;
-      if (tc.category === 'EXTREME_ARRAY') edgeCoverage.extremeArraysTested = true;
+      if (tc.category === 'EMPTY_STRING')
+        edgeCoverage.emptyStringsTested = true;
+      if (tc.category === 'NEGATIVE_NUMBER')
+        edgeCoverage.negativeNumbersTested = true;
+      if (tc.category === 'EXTREME_ARRAY')
+        edgeCoverage.extremeArraysTested = true;
       if (
         tc.category === 'MAX_INT' ||
         tc.category === 'MIN_INT' ||
@@ -444,9 +437,15 @@ export class ProblemAuthoringService {
         if (schema?.invariants && schema.invariants.length > 0) {
           const result = sandbox.__output;
           for (const inv of schema.invariants) {
-            const checkFn = new Function('result', 'args', `return Boolean(${inv});`);
+            const checkFn = new Function(
+              'result',
+              'args',
+              `return Boolean(${inv});`,
+            );
             if (!checkFn(result, tc.inputs)) {
-              throw new Error(`Invariant check failed: '${inv}' for result ${JSON.stringify(result)}`);
+              throw new Error(
+                `Invariant check failed: '${inv}' for result ${JSON.stringify(result)}`,
+              );
             }
           }
         }
@@ -496,7 +495,8 @@ export class ProblemAuthoringService {
             caseIndex: tc.caseIndex,
             category: tc.category,
             inputs: tc.inputs,
-            error: 'Memory leak detected: heap allocation exceeded 300MB during test execution.',
+            error:
+              'Memory leak detected: heap allocation exceeded 300MB during test execution.',
           };
         }
         break;
@@ -529,7 +529,11 @@ export class ProblemAuthoringService {
     let idx = 0;
 
     // Helper to push case
-    const addCase = (category: FuzzCategory, inputs: unknown[], desc: string) => {
+    const addCase = (
+      category: FuzzCategory,
+      inputs: unknown[],
+      desc: string,
+    ) => {
       if (cases.length < targetCount) {
         cases.push({
           caseIndex: ++idx,
@@ -551,7 +555,11 @@ export class ProblemAuthoringService {
     addCase('NEGATIVE_NUMBER', [-1], 'Negative one');
     addCase('NEGATIVE_NUMBER', [-0], 'Negative zero');
     addCase('NEGATIVE_NUMBER', [-2147483648], '32-bit minimum signed integer');
-    addCase('NEGATIVE_NUMBER', [Number.MIN_SAFE_INTEGER], 'JavaScript MIN_SAFE_INTEGER');
+    addCase(
+      'NEGATIVE_NUMBER',
+      [Number.MIN_SAFE_INTEGER],
+      'JavaScript MIN_SAFE_INTEGER',
+    );
     addCase('NEGATIVE_NUMBER', [-999999999], 'Large negative integer');
     addCase('NEGATIVE_NUMBER', [-0.0000001], 'Tiny negative floating point');
 
@@ -560,22 +568,54 @@ export class ProblemAuthoringService {
     addCase('EXTREME_ARRAY', [[0]], 'Single zero element array');
     addCase('EXTREME_ARRAY', [[-1]], 'Single negative element array');
     addCase('EXTREME_ARRAY', [[42]], 'Single positive element array');
-    addCase('EXTREME_ARRAY', [Array.from({ length: 500 }, (_, i) => i)], 'Monotonically increasing 500 elements');
-    addCase('EXTREME_ARRAY', [Array.from({ length: 500 }, (_, i) => 500 - i)], 'Monotonically decreasing 500 elements');
-    addCase('EXTREME_ARRAY', [new Array(500).fill(0)], 'Array of 500 identical zeroes');
-    addCase('EXTREME_ARRAY', [new Array(500).fill(-99)], 'Array of 500 identical negative numbers');
-    addCase('EXTREME_ARRAY', [[Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER]], 'Array with safe integer limits');
+    addCase(
+      'EXTREME_ARRAY',
+      [Array.from({ length: 500 }, (_, i) => i)],
+      'Monotonically increasing 500 elements',
+    );
+    addCase(
+      'EXTREME_ARRAY',
+      [Array.from({ length: 500 }, (_, i) => 500 - i)],
+      'Monotonically decreasing 500 elements',
+    );
+    addCase(
+      'EXTREME_ARRAY',
+      [new Array(500).fill(0)],
+      'Array of 500 identical zeroes',
+    );
+    addCase(
+      'EXTREME_ARRAY',
+      [new Array(500).fill(-99)],
+      'Array of 500 identical negative numbers',
+    );
+    addCase(
+      'EXTREME_ARRAY',
+      [[Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER]],
+      'Array with safe integer limits',
+    );
 
     // 4. BOUNDARY INTEGERS
     addCase('MAX_INT', [2147483647], '32-bit maximum signed integer');
-    addCase('MAX_INT', [Number.MAX_SAFE_INTEGER], 'JavaScript MAX_SAFE_INTEGER');
-    addCase('MIN_INT', [Number.MIN_SAFE_INTEGER], 'JavaScript MIN_SAFE_INTEGER');
+    addCase(
+      'MAX_INT',
+      [Number.MAX_SAFE_INTEGER],
+      'JavaScript MAX_SAFE_INTEGER',
+    );
+    addCase(
+      'MIN_INT',
+      [Number.MIN_SAFE_INTEGER],
+      'JavaScript MIN_SAFE_INTEGER',
+    );
 
     // 5. UNICODE & MULTIBYTE STRINGS
     addCase('UNICODE', ['🚀💥🔥✨'], 'Emoji multi-byte unicode string');
     addCase('UNICODE', ['日本語テスト'], 'CJK multi-byte characters');
     addCase('UNICODE', ['مرحبا بالعالم'], 'RTL Arabic text');
-    addCase('UNICODE', ['\u0000\u0001\u0002'], 'ASCII null and unprintable controls');
+    addCase(
+      'UNICODE',
+      ['\u0000\u0001\u0002'],
+      'ASCII null and unprintable controls',
+    );
 
     // 6. Custom generator script evaluation if provided
     if (customGenerator && customGenerator.trim()) {
@@ -584,7 +624,11 @@ export class ProblemAuthoringService {
         for (let i = 0; i < 50 && cases.length < targetCount; i++) {
           const generated = genFn(i);
           const args = Array.isArray(generated) ? generated : [generated];
-          addCase('CUSTOM_GENERATED', args, `Custom generated input case #${i}`);
+          addCase(
+            'CUSTOM_GENERATED',
+            args,
+            `Custom generated input case #${i}`,
+          );
         }
       } catch (err: any) {
         this.logger.warn(`Custom test generator error: ${err.message}`);
@@ -615,8 +659,9 @@ export class ProblemAuthoringService {
         } else if (r < 0.5) {
           // Randomized number arrays
           const len = Math.floor(pseudoRandom() * 50);
-          const arr = Array.from({ length: len }, () =>
-            Math.floor(pseudoRandom() * 2000) - 1000,
+          const arr = Array.from(
+            { length: len },
+            () => Math.floor(pseudoRandom() * 2000) - 1000,
           );
           inputVal = [arr];
         } else if (r < 0.75) {
@@ -639,7 +684,11 @@ export class ProblemAuthoringService {
         }
       }
 
-      addCase('RANDOM_FUZZ', inputVal, `Randomized property fuzz case #${cases.length + 1}`);
+      addCase(
+        'RANDOM_FUZZ',
+        inputVal,
+        `Randomized property fuzz case #${cases.length + 1}`,
+      );
     }
 
     return cases;
@@ -661,7 +710,10 @@ export class ProblemAuthoringService {
         return param.integerOnly !== false ? Math.round(val) : val;
       }
       case 'number[]': {
-        const len = param.allowEmpty === false ? Math.max(1, Math.floor(prng() * 30)) : Math.floor(prng() * 30);
+        const len =
+          param.allowEmpty === false
+            ? Math.max(1, Math.floor(prng() * 30))
+            : Math.floor(prng() * 30);
         return Array.from({ length: len }, () => {
           const val = min + prng() * (max - min);
           return param.integerOnly !== false ? Math.round(val) : val;
@@ -670,7 +722,8 @@ export class ProblemAuthoringService {
       case 'string': {
         if (param.allowEmpty !== false && prng() < 0.1) return '';
         const len = Math.floor(prng() * 25) + 1;
-        const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+        const chars =
+          'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
         let res = '';
         for (let i = 0; i < len; i++) {
           res += chars[Math.floor(prng() * chars.length)];
@@ -679,7 +732,10 @@ export class ProblemAuthoringService {
       }
       case 'string[]': {
         const len = Math.floor(prng() * 10);
-        return Array.from({ length: len }, () => 'str_' + Math.floor(prng() * 1000));
+        return Array.from(
+          { length: len },
+          () => 'str_' + Math.floor(prng() * 1000),
+        );
       }
       case 'boolean': {
         return prng() > 0.5;
@@ -711,7 +767,9 @@ export class ProblemAuthoringService {
     if (cov.boundaryNumbersTested) coveredCount++;
     if (cov.unicodeTested) coveredCount++;
 
-    const testCoveragePercentage = Math.round((coveredCount / totalCategories) * 100);
+    const testCoveragePercentage = Math.round(
+      (coveredCount / totalCategories) * 100,
+    );
 
     // 2. Description clarity score (0 - 100)
     let clarityScore = 0;
@@ -726,9 +784,12 @@ export class ProblemAuthoringService {
     // 3. Problem novelty index (0 - 100)
     let noveltyScore = 40; // baseline
     const sol = dto.referenceSolution || '';
-    if (/for\s*\(|while\s*\(|\.map\(|\.reduce\(|\.filter\(/.test(sol)) noveltyScore += 15;
-    if (/function\s+\w+\s*\(.*,\s*.*\)/.test(sol) || /=>\s*\(.*,.*\)/.test(sol)) noveltyScore += 15;
-    if (/Math\.|\.sort\(|new Map|new Set|binarySearch|memo|dp/i.test(sol)) noveltyScore += 15;
+    if (/for\s*\(|while\s*\(|\.map\(|\.reduce\(|\.filter\(/.test(sol))
+      noveltyScore += 15;
+    if (/function\s+\w+\s*\(.*,\s*.*\)/.test(sol) || /=>\s*\(.*,.*\)/.test(sol))
+      noveltyScore += 15;
+    if (/Math\.|\.sort\(|new Map|new Set|binarySearch|memo|dp/i.test(sol))
+      noveltyScore += 15;
     if (sol.length > 80 && sol.length < 2000) noveltyScore += 15;
     const problemNoveltyIndex = Math.min(100, noveltyScore);
 
@@ -744,7 +805,9 @@ export class ProblemAuthoringService {
       );
     }
     if (fuzzResult.memoryExceededCases > 0) {
-      rejectionReasons.push('Exceeded memory allocation thresholds (potential memory leak).');
+      rejectionReasons.push(
+        'Exceeded memory allocation thresholds (potential memory leak).',
+      );
     }
     if (descriptionClarityScore < 50) {
       rejectionReasons.push(
@@ -760,7 +823,11 @@ export class ProblemAuthoringService {
     );
 
     // Disqualify if fuzzing crashed or timed out
-    if (fuzzResult.failedCases > 0 || fuzzResult.timedOutCases > 0 || fuzzResult.memoryExceededCases > 0) {
+    if (
+      fuzzResult.failedCases > 0 ||
+      fuzzResult.timedOutCases > 0 ||
+      fuzzResult.memoryExceededCases > 0
+    ) {
       overallScore = Math.min(overallScore, 45);
     }
 
@@ -784,101 +851,200 @@ export class ProblemAuthoringService {
    * Auto-publishes approved challenge to the community challenge catalog.
    */
   private async publishToCatalog(
+    tx: Prisma.TransactionClient,
     dto: AuthorProblemSubmission,
     difficulty: Difficulty,
     category: string,
   ): Promise<string> {
-    if (!this.prisma) {
-      return `chal_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    }
-
-    const created = await this.prisma.challenge.create({
+    const challenge = await tx.challenge.create({
       data: {
         title: dto.title.trim(),
         description: dto.description.trim(),
         type: ChallengeType.DAILY,
         difficulty,
-        xpReward: dto.initialXpReward || 150,
+        xpReward: dto.initialXpReward ?? 150,
         target: 1,
         category,
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days active
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       },
     });
-
-    return created.id;
+    return challenge.id;
   }
 
-  /**
-   * Awards problem authors XP royalties when their problem is used in official battles.
-   */
   async awardAuthorRoyalty(
     problemIdOrChallengeId: string,
     battleId: string,
     royaltyAmount = ProblemAuthoringService.DEFAULT_ROYALTY_XP,
+    actorId?: string,
   ): Promise<RoyaltyAwardResult> {
-    // Resolve problem record
-    let problem = this.authoredProblems.get(problemIdOrChallengeId);
-    if (!problem) {
-      const problemId = this.challengeToProblemMap.get(problemIdOrChallengeId);
-      if (problemId) {
-        problem = this.authoredProblems.get(problemId);
-      }
-    }
-
-    if (!problem) {
-      throw new NotFoundException(
-        `Authored problem for ID '${problemIdOrChallengeId}' not found.`,
+    if (!this.prisma || !this.xpService)
+      throw new ServiceUnavailableException(
+        'Durable royalty accounting is unavailable',
       );
-    }
-
-    problem.usageCount += 1;
-    problem.royaltiesAwarded += royaltyAmount;
-    problem.updatedAt = new Date();
-
-    let xpAwarded = false;
-    if (this.xpService) {
-      try {
-        await this.xpService.addXp({
+    if (
+      !Number.isInteger(royaltyAmount) ||
+      royaltyAmount < 1 ||
+      royaltyAmount > 2147483647 ||
+      !battleId?.trim() ||
+      battleId.length > 128
+    )
+      throw new BadRequestException(
+        'Invalid royalty amount or battle identity',
+      );
+    const db = this.prisma,
+      xp = this.xpService;
+    return db.$transaction(async (tx) => {
+      const lookup = await tx.authoredProblem.findFirst({
+        where: {
+          OR: [
+            { id: problemIdOrChallengeId },
+            { publishedChallengeId: problemIdOrChallengeId },
+          ],
+        },
+      });
+      if (!lookup)
+        throw new NotFoundException(
+          'Authored problem not found; legacy challenges require verified author metadata',
+        );
+      await tx.$queryRaw`SELECT id FROM authored_problems WHERE id = ${lookup.id} FOR UPDATE`;
+      const problem = await tx.authoredProblem.findUniqueOrThrow({
+        where: { id: lookup.id },
+      });
+      const battle = await tx.battle.findUnique({
+        where: { id: battleId },
+        select: {
+          id: true,
+          challengeId: true,
+          status: true,
+          challengerId: true,
+          opponentId: true,
+        },
+      });
+      if (
+        !battle ||
+        battle.status !== 'COMPLETED' ||
+        problem.status !== 'PUBLISHED' ||
+        !problem.publishedChallengeId ||
+        battle.challengeId !== problem.publishedChallengeId
+      )
+        throw new BadRequestException(
+          'Royalty requires a completed battle using this published challenge',
+        );
+      if (
+        actorId !== undefined &&
+        actorId !== problem.authorId &&
+        actorId !== battle.challengerId &&
+        actorId !== battle.opponentId
+      )
+        throw new ForbiddenException(
+          'Only the author or a battle participant can request its royalty',
+        );
+      const existing = await tx.authorRoyaltyReceipt.findUnique({
+        where: { problemId_battleId: { problemId: problem.id, battleId } },
+      });
+      if (existing) {
+        if (existing.amount !== royaltyAmount)
+          throw new BadRequestException(
+            'Royalty receipt already exists with a different amount',
+          );
+        return {
+          success: true,
+          authorId: problem.authorId,
+          problemId: problem.id,
+          battleId,
+          amount: existing.amount,
+          totalRoyaltiesEarned: problem.royaltiesAwarded,
+          message: 'Royalty already recorded; no XP was awarded again.',
+        };
+      }
+      if (
+        problem.royaltiesAwarded + royaltyAmount > 2147483647 ||
+        problem.usageCount >= 2147483647
+      )
+        throw new BadRequestException(
+          'Royalty counters exceed the supported range',
+        );
+      const xpEventKey =
+        'ROYALTY:v1:' +
+        createHash('sha256')
+          .update(JSON.stringify([problem.id, battleId]))
+          .digest('hex');
+      await xp.addXp(
+        {
           userId: problem.authorId,
           amount: royaltyAmount,
-          reason: `Royalty: Community battle challenge '${problem.title}' played in battle ${battleId}`,
+          reason: `Royalty for authored problem ${problem.id} in battle ${battleId}`,
           source: 'CHALLENGE_ROYALTY',
-        });
-        xpAwarded = true;
-      } catch (err: any) {
-        this.logger.warn(
-          `Failed to grant XP via XpService to author ${problem.authorId}: ${err.message}`,
-        );
-      }
-    }
+        },
+        tx,
+        xpEventKey,
+      );
+      await tx.authorRoyaltyReceipt.create({
+        data: {
+          problemId: problem.id,
+          battleId,
+          amount: royaltyAmount,
+          xpEventKey,
+        },
+      });
+      const updated = await tx.authoredProblem.update({
+        where: { id: problem.id },
+        data: {
+          usageCount: { increment: 1 },
+          royaltiesAwarded: { increment: royaltyAmount },
+        },
+      });
+      return {
+        success: true,
+        authorId: problem.authorId,
+        problemId: problem.id,
+        battleId,
+        amount: royaltyAmount,
+        totalRoyaltiesEarned: updated.royaltiesAwarded,
+        message: 'Royalty and XP ledger receipt committed.',
+      };
+    });
+  }
 
+  async getAuthoredProblem(
+    problemId: string,
+    authorId?: string,
+  ): Promise<AuthoredProblemRecord | undefined> {
+    if (!this.prisma)
+      throw new ServiceUnavailableException(
+        'Durable problem storage is unavailable',
+      );
+    const row = await this.prisma.authoredProblem.findFirst({
+      where: { id: problemId, ...(authorId ? { authorId } : {}) },
+    });
+    return row ? this.toRecord(row) : undefined;
+  }
+  async listAuthoredProblems(
+    authorId: string,
+  ): Promise<AuthoredProblemRecord[]> {
+    if (!this.prisma)
+      throw new ServiceUnavailableException(
+        'Durable problem storage is unavailable',
+      );
+    const rows = await this.prisma.authoredProblem.findMany({
+      where: { authorId },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return rows.map((row) => this.toRecord(row));
+  }
+  private toRecord(row: AuthoredProblem): AuthoredProblemRecord {
     return {
-      success: true,
-      authorId: problem.authorId,
-      problemId: problem.id,
-      battleId,
-      amount: royaltyAmount,
-      totalRoyaltiesEarned: problem.royaltiesAwarded,
-      message: `Successfully awarded ${royaltyAmount} XP royalty to problem author ${problem.authorId} (Battle ${battleId})${xpAwarded ? '' : ' [Simulated]'}.`,
+      ...row,
+      status: row.status as ProblemStatus,
+      publishedChallengeId: row.publishedChallengeId ?? undefined,
+      testGeneratorScript: row.testGeneratorScript ?? undefined,
+      validationSchema: row.validationSchema
+        ? (row.validationSchema as unknown as PropertyValidationSchema)
+        : undefined,
+      fuzzingResult: row.fuzzingResult as unknown as FuzzingResult,
+      qualityScore: row.qualityScore as unknown as ProblemQualityScore,
     };
-  }
-
-  /**
-   * Retrieves an authored problem by ID.
-   */
-  getAuthoredProblem(problemId: string): AuthoredProblemRecord | undefined {
-    return this.authoredProblems.get(problemId);
-  }
-
-  /**
-   * Lists all authored problems, optionally filtered by authorId.
-   */
-  listAuthoredProblems(authorId?: string): AuthoredProblemRecord[] {
-    const all = Array.from(this.authoredProblems.values());
-    if (authorId) {
-      return all.filter((p) => p.authorId === authorId);
-    }
-    return all;
   }
 
   /**
@@ -895,4 +1061,3 @@ export class ProblemAuthoringService {
     return result.outputText;
   }
 }
-

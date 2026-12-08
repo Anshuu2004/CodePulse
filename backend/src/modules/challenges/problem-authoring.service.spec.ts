@@ -12,15 +12,80 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
   let service: ProblemAuthoringService;
   let controller: ChallengesController;
 
+  const stored = new Map<string, Record<string, unknown>>();
+  const receipts = new Map<string, Record<string, unknown>>();
   const mockPrismaService = {
-    challenge: {
-      create: jest.fn().mockImplementation((args) =>
-        Promise.resolve({
-          id: 'mock-challenge-uuid-1234',
-          ...args.data,
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(),
+    authoredProblem: {
+      create: jest.fn(async ({ data }) => {
+        const record = {
+          ...data,
+          usageCount: 0,
+          royaltiesAwarded: 0,
           createdAt: new Date(),
-        }),
+          updatedAt: new Date(),
+        };
+        stored.set(record.id, record);
+        return record;
+      }),
+      findFirst: jest.fn(async ({ where }) =>
+        [...stored.values()].find((record) =>
+          where.OR
+            ? where.OR.some((clause: Record<string, string>) =>
+                Object.entries(clause).every(
+                  ([key, value]) => record[key] === value,
+                ),
+              )
+            : record.id === where.id &&
+              (!where.authorId || record.authorId === where.authorId),
+        ),
       ),
+      findUniqueOrThrow: jest.fn(async ({ where }) => stored.get(where.id)),
+      findMany: jest.fn(async ({ where }) =>
+        [...stored.values()].filter(
+          (record) => record.authorId === where.authorId,
+        ),
+      ),
+      update: jest.fn(async ({ where, data }) => {
+        const record = stored.get(where.id)!;
+        record.usageCount =
+          Number(record.usageCount) + data.usageCount.increment;
+        record.royaltiesAwarded =
+          Number(record.royaltiesAwarded) + data.royaltiesAwarded.increment;
+        return record;
+      }),
+    },
+    authorRoyaltyReceipt: {
+      findUnique: jest.fn(async ({ where }) =>
+        receipts.get(JSON.stringify(where.problemId_battleId)),
+      ),
+      create: jest.fn(async ({ data }) => {
+        receipts.set(
+          JSON.stringify({
+            problemId: data.problemId,
+            battleId: data.battleId,
+          }),
+          data,
+        );
+        return data;
+      }),
+    },
+    battle: {
+      findUnique: jest.fn(async ({ where }) => ({
+        id: where.id,
+        challengeId: 'mock-challenge-uuid-1234',
+        status: 'COMPLETED',
+        challengerId: 'player-1',
+        opponentId: 'player-2',
+      })),
+    },
+    challenge: {
+      create: jest.fn(async ({ data }) => ({
+        id: 'mock-challenge-uuid-1234',
+        ...data,
+        createdAt: new Date(),
+      })),
       findMany: jest.fn().mockResolvedValue([]),
     },
   };
@@ -45,6 +110,12 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrismaService.$transaction.mockImplementation(
+      async (run: (transaction: unknown) => Promise<unknown>) =>
+        run(mockPrismaService),
+    );
+    stored.clear();
+    receipts.clear();
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ChallengesController],
@@ -53,7 +124,10 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
         { provide: PrismaService, useValue: mockPrismaService },
         { provide: XpService, useValue: mockXpService },
         { provide: ChallengesService, useValue: mockChallengesService },
-        { provide: DifficultyCalibratorService, useValue: mockDifficultyCalibrator },
+        {
+          provide: DifficultyCalibratorService,
+          useValue: mockDifficultyCalibrator,
+        },
         { provide: TestGeneratorService, useValue: mockTestGenerator },
       ],
     }).compile();
@@ -94,7 +168,12 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
         }
       `;
 
-      const result = await service.executePropertyFuzzing(robustSolution, undefined, undefined, 1000);
+      const result = await service.executePropertyFuzzing(
+        robustSolution,
+        undefined,
+        undefined,
+        1000,
+      );
 
       expect(result.totalCasesExecuted).toBe(1000);
       expect(result.passedCases).toBe(1000);
@@ -120,12 +199,19 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
         }
       `;
 
-      const result = await service.executePropertyFuzzing(buggySolution, undefined, undefined, 200);
+      const result = await service.executePropertyFuzzing(
+        buggySolution,
+        undefined,
+        undefined,
+        200,
+      );
 
       expect(result.failedCases).toBeGreaterThan(0);
       expect(result.firstFailure).toBeDefined();
       expect(result.firstFailure?.category).toBe('NEGATIVE_NUMBER');
-      expect(result.firstFailure?.error).toContain('Negative numbers strictly forbidden');
+      expect(result.firstFailure?.error).toContain(
+        'Negative numbers strictly forbidden',
+      );
     });
 
     it('should detect and reject buggy reference solution that fails on empty arrays', async () => {
@@ -138,7 +224,12 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
         }
       `;
 
-      const result = await service.executePropertyFuzzing(buggySolution, undefined, undefined, 100);
+      const result = await service.executePropertyFuzzing(
+        buggySolution,
+        undefined,
+        undefined,
+        100,
+      );
 
       expect(result.failedCases).toBeGreaterThan(0);
       expect(result.firstFailure?.error).toContain('Empty array causes crash');
@@ -147,7 +238,12 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
     it('should report syntax errors gracefully without crashing the service', async () => {
       const invalidCode = `function solve(arr) { return arr.; // syntax error `;
 
-      const result = await service.executePropertyFuzzing(invalidCode, undefined, undefined, 100);
+      const result = await service.executePropertyFuzzing(
+        invalidCode,
+        undefined,
+        undefined,
+        100,
+      );
 
       expect(result.failedCases).toBe(1);
       expect(result.firstFailure?.error).toContain('Syntax Error');
@@ -164,7 +260,12 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
         }
       `;
 
-      const result = await service.executePropertyFuzzing(infiniteLoopCode, undefined, undefined, 10);
+      const result = await service.executePropertyFuzzing(
+        infiniteLoopCode,
+        undefined,
+        undefined,
+        10,
+      );
 
       expect(result.failedCases).toBeGreaterThan(0);
       expect(result.timedOutCases).toBeGreaterThan(0);
@@ -248,7 +349,9 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
       const score = service.scoreProblemQuality(poorSubmission, fuzzResult);
 
       expect(score.isApproved).toBe(false);
-      expect(score.rejectionReasons.some((r) => r.includes('Description clarity'))).toBe(true);
+      expect(
+        score.rejectionReasons.some((r) => r.includes('Description clarity')),
+      ).toBe(true);
     });
   });
 
@@ -350,7 +453,11 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
       });
 
       // 2. Award author royalty
-      const royalty = await service.awardAuthorRoyalty(record.id, 'battle-match-999', 50);
+      const royalty = await service.awardAuthorRoyalty(
+        record.id,
+        'battle-match-999',
+        50,
+      );
 
       expect(royalty.success).toBe(true);
       expect(royalty.authorId).toBe('author-master-007');
@@ -363,10 +470,12 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
           amount: 50,
           source: 'CHALLENGE_ROYALTY',
         }),
+        mockPrismaService,
+        expect.stringMatching(/^ROYALTY:v1:/),
       );
 
       // Verify problem record metrics incremented
-      const updated = service.getAuthoredProblem(record.id);
+      const updated = await service.getAuthoredProblem(record.id);
       expect(updated?.usageCount).toBe(1);
       expect(updated?.royaltiesAwarded).toBe(50);
     });
@@ -414,7 +523,8 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
   describe('7. Controller Endpoints Integration', () => {
     it('should preview fuzzing via POST author/fuzz-preview', async () => {
       const preview = await controller.previewProblemFuzzing({
-        referenceSolution: 'function solve(x) { return typeof x === "number" ? x * 2 : 0; }',
+        referenceSolution:
+          'function solve(x) { return typeof x === "number" ? x * 2 : 0; }',
         count: 50,
       });
 
@@ -453,9 +563,10 @@ describe('ProblemAuthoringService & Property-Based Fuzzing', () => {
     });
 
     it('should list authored problems via GET author/problems', async () => {
-      const list = await controller.listAuthoredProblems();
+      const list = await controller.listAuthoredProblems({
+        user: { id: 'req-author-id-123' },
+      });
       expect(Array.isArray(list)).toBe(true);
     });
   });
 });
-

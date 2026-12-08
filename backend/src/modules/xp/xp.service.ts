@@ -20,7 +20,13 @@ export class XpService {
     @Optional() private readonly anomalyDetector?: XpAnomalyDetectorService,
   ) {}
 
-  async addXp(dto: AddXpDto, transaction?: Prisma.TransactionClient) {
+  async addXp(
+    dto: AddXpDto,
+    transaction?: Prisma.TransactionClient,
+    eventKey?: string,
+  ) {
+    if (eventKey !== undefined && (!eventKey.trim() || eventKey.length > 128))
+      throw new BadRequestException('Invalid XP event key');
     if (
       !Number.isInteger(dto.amount) ||
       dto.amount <= 0 ||
@@ -61,6 +67,23 @@ export class XpService {
     const runWithTx = async (tx: Prisma.TransactionClient) => {
       // All award and standalone level-check paths acquire this same row lock.
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${dto.userId} FOR UPDATE`;
+      if (eventKey) {
+        const receipt = await tx.xpTransaction.findUnique({
+          where: { eventKey },
+        });
+        if (receipt) {
+          if (
+            receipt.userId !== dto.userId ||
+            receipt.amount !== dto.amount ||
+            receipt.source !== (dto.source?.trim() || 'MANUAL') ||
+            receipt.description !== dto.reason.trim()
+          )
+            throw new BadRequestException(
+              'XP event key conflicts with an existing award',
+            );
+          return this.levels.checkAndLevelUp(dto.userId, tx);
+        }
+      }
       const rating = await tx.developerRating.findUnique({
         where: { userId: dto.userId },
       });
@@ -105,6 +128,7 @@ export class XpService {
           amount: dto.amount,
           source,
           description: dto.reason.trim(),
+          ...(eventKey ? { eventKey } : {}),
         },
       });
 
@@ -152,14 +176,21 @@ export class XpService {
   /**
    * Safely deducts XP for wagers, staking pools, or fees with transactional row locking
    */
-  async deductXp(dto: { userId: string; amount: number; reason: string; source?: string }) {
+  async deductXp(dto: {
+    userId: string;
+    amount: number;
+    reason: string;
+    source?: string;
+  }) {
     if (!Number.isInteger(dto.amount) || dto.amount <= 0) {
       throw new BadRequestException('Amount must be a positive integer.');
     }
 
-    return this.prisma.$transaction(async tx => {
+    return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${dto.userId} FOR UPDATE`;
-      const rating = await tx.developerRating.findUnique({ where: { userId: dto.userId } });
+      const rating = await tx.developerRating.findUnique({
+        where: { userId: dto.userId },
+      });
       if (!rating) throw new NotFoundException('Developer rating not found.');
 
       if (rating.xp < dto.amount) {
