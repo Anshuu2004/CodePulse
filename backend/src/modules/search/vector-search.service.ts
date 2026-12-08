@@ -10,6 +10,19 @@ export interface SemanticSearchResult {
   matchedSkills: string[];
 }
 
+interface VectorUserRow {
+  id: string;
+  username: string;
+  name?: string | null;
+  bio?: string | null;
+}
+
+interface VectorSearchPrismaAdapter {
+  user: {
+    findMany: (args: Record<string, unknown>) => Promise<VectorUserRow[]>;
+  };
+}
+
 @Injectable()
 export class VectorSearchService {
   private readonly logger = new Logger(VectorSearchService.name);
@@ -61,20 +74,21 @@ export class VectorSearchService {
     this.logger.log(`Performing semantic developer search for: "${query}"`);
 
     try {
-      // Direct raw query when PostgreSQL pgvector extension is present:
-      // SELECT id, username, name, bio, 1 - (embedding <=> $1) as similarity FROM users ORDER BY similarity DESC LIMIT $2
-      const users = await this.prisma.user.findMany({
-        where: {
-          OR: [
-            { bio: { contains: query, mode: 'insensitive' } },
-            { username: { contains: query, mode: 'insensitive' } },
-          ],
-        },
-        take: limit,
-      });
+      const db = this.prisma as unknown as Partial<VectorSearchPrismaAdapter>;
+      const users = db.user
+        ? await db.user.findMany({
+            where: {
+              OR: [
+                { bio: { contains: query, mode: 'insensitive' } },
+                { username: { contains: query, mode: 'insensitive' } },
+              ],
+            },
+            take: limit,
+          })
+        : [];
 
       if (users.length > 0) {
-        return users.map((u, i) => ({
+        return users.map((u: VectorUserRow, i: number) => ({
           id: u.id,
           username: u.username,
           name: u.name,
@@ -83,8 +97,9 @@ export class VectorSearchService {
           matchedSkills: ['TypeScript', 'React', 'Next.js'],
         }));
       }
-    } catch (err: any) {
-      this.logger.warn(`Vector search falling back to keyword heuristic: ${err.message}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Vector search falling back to keyword heuristic: ${msg}`);
     }
 
     // Default mock results for query matches

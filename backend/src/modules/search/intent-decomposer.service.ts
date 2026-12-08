@@ -11,6 +11,46 @@ import {
   SmartSearchResultItem,
 } from './dto/smart-search.dto';
 
+interface SearchLanguageRow {
+  name: string;
+}
+
+interface SearchDeveloperRow {
+  id: string;
+  username: string;
+  name?: string | null;
+  bio?: string | null;
+  avatar?: string | null;
+  location?: string | null;
+  languages?: SearchLanguageRow[];
+  battleRating?: { elo?: number } | null;
+  rating?: { level?: number; rank?: number } | null;
+  _count?: {
+    battlesAsChallenger?: number;
+    battlesAsOpponent?: number;
+    wonBattles?: number;
+  };
+}
+
+interface SearchRepoRow {
+  id: string;
+  name: string;
+  fullName?: string | null;
+  description?: string | null;
+  language?: string | null;
+  stars: number;
+  forks?: number;
+}
+
+interface SearchPrismaAdapter {
+  user: {
+    findMany: (args: Record<string, unknown>) => Promise<SearchDeveloperRow[]>;
+  };
+  repository: {
+    findMany: (args: Record<string, unknown>) => Promise<SearchRepoRow[]>;
+  };
+}
+
 /**
  * Standard LLM Function Calling tool schema for OpenAI / Anthropic / Gemini
  */
@@ -360,8 +400,7 @@ export class IntentDecomposerService {
   private async searchDevelopers(intent: DecomposedIntent): Promise<SmartSearchResultItem[]> {
     const matchedPills: string[] = [];
 
-    // Construct Prisma WhereInput dynamically
-    const whereClause: any = {
+    const whereClause: Record<string, unknown> = {
       deletedAt: null,
       isAnonymized: false,
     };
@@ -395,28 +434,33 @@ export class IntentDecomposerService {
     }
 
     try {
-      const users = await this.prisma.user.findMany({
-        where: whereClause,
-        include: {
-          languages: { take: 5 },
-          battleRating: true,
-          rating: true,
-          stats: true,
-          _count: {
-            select: {
-              battlesAsChallenger: true,
-              battlesAsOpponent: true,
-              wonBattles: true,
+      const db = this.prisma as unknown as Partial<SearchPrismaAdapter>;
+      const users = db.user
+        ? await db.user.findMany({
+            where: whereClause,
+            include: {
+              languages: { take: 5 },
+              battleRating: true,
+              rating: true,
+              stats: true,
+              _count: {
+                select: {
+                  battlesAsChallenger: true,
+                  battlesAsOpponent: true,
+                  wonBattles: true,
+                },
+              },
             },
-          },
-        },
-        take: 50,
-      });
+            take: 50,
+          })
+        : [];
 
       // Filter and score candidates
-      const filtered = users
-        .map((u) => {
-          const totalBattles = (u._count?.battlesAsChallenger || 0) + (u._count?.battlesAsOpponent || 0);
+      const filtered: SmartSearchResultItem[] = users
+        .map((u: SearchDeveloperRow) => {
+          const totalBattles =
+            (u._count?.battlesAsChallenger || 0) + (u._count?.battlesAsOpponent || 0);
+          const devLanguages = u.languages ?? [];
 
           // Evaluate structured match completeness
           let matchPoints = 0;
@@ -424,7 +468,12 @@ export class IntentDecomposerService {
 
           if (intent.language) {
             totalPoints++;
-            if (u.languages.some((l) => l.name.toLowerCase() === intent.language?.toLowerCase())) {
+            if (
+              devLanguages.some(
+                (l: SearchLanguageRow) =>
+                  l.name.toLowerCase() === intent.language?.toLowerCase(),
+              )
+            ) {
               matchPoints++;
             }
           }
@@ -432,10 +481,11 @@ export class IntentDecomposerService {
           if (intent.country) {
             totalPoints++;
             const loc = (u.location || '').toLowerCase();
-            const countryMeta = IntentDecomposerService.COUNTRY_MAP[intent.country.toLowerCase()];
+            const countryMeta =
+              IntentDecomposerService.COUNTRY_MAP[intent.country.toLowerCase()];
             if (
               loc.includes(intent.country.toLowerCase()) ||
-              countryMeta?.names.some((name) => loc.includes(name))
+              countryMeta?.names.some((name: string) => loc.includes(name))
             ) {
               matchPoints++;
             }
@@ -455,7 +505,8 @@ export class IntentDecomposerService {
             }
           }
 
-          const structuredScore = totalPoints > 0 ? Number((matchPoints / totalPoints).toFixed(4)) : 1.0;
+          const structuredScore =
+            totalPoints > 0 ? Number((matchPoints / totalPoints).toFixed(4)) : 1.0;
 
           const candidatePills = [...matchedPills];
           if (intent.minBattles !== null && totalBattles >= intent.minBattles) {
@@ -467,9 +518,9 @@ export class IntentDecomposerService {
             entity: 'DEVELOPER',
             title: u.name || u.username,
             subtitle: u.bio || `Developer based in ${u.location || 'Global'}`,
-            avatarUrl: u.avatar,
+            avatarUrl: u.avatar ?? undefined,
             country: u.location || intent.country,
-            languages: u.languages.map((l) => l.name),
+            languages: devLanguages.map((l: SearchLanguageRow) => l.name),
             elo: u.battleRating?.elo ?? 1200,
             battlesCount: totalBattles,
             structuredScore,
@@ -486,20 +537,21 @@ export class IntentDecomposerService {
 
           return { item, totalBattles };
         })
-        .filter(({ totalBattles }) => {
+        .filter(({ totalBattles }: { totalBattles: number }) => {
           if (intent.minBattles !== null && totalBattles < intent.minBattles) {
             // Apply hard filter if requested
             return false;
           }
           return true;
         })
-        .map(({ item }) => item);
+        .map(({ item }: { item: SmartSearchResultItem }) => item);
 
       if (filtered.length > 0) {
         return filtered;
       }
-    } catch (err: any) {
-      this.logger.warn(`Prisma developer search error: ${err.message}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Prisma developer search error: ${msg}`);
     }
 
     // Graceful high-fidelity synthesis for demo/empty database environments
@@ -510,7 +562,7 @@ export class IntentDecomposerService {
    * Dynamic Prisma query builder for Repository entity
    */
   private async searchRepositories(intent: DecomposedIntent): Promise<SmartSearchResultItem[]> {
-    const where: any = {};
+    const where: Record<string, unknown> = {};
     const matchedPills: string[] = [];
 
     if (intent.language) {
@@ -531,13 +583,16 @@ export class IntentDecomposerService {
     }
 
     try {
-      const repos = await this.prisma.repository.findMany({
-        where,
-        take: 30,
-      });
+      const db = this.prisma as unknown as Partial<SearchPrismaAdapter>;
+      const repos = db.repository
+        ? await db.repository.findMany({
+            where,
+            take: 30,
+          })
+        : [];
 
       if (repos.length > 0) {
-        return repos.map((r) => ({
+        return repos.map((r: SearchRepoRow): SmartSearchResultItem => ({
           id: r.id,
           entity: 'REPOSITORY',
           title: r.fullName || r.name,
@@ -551,13 +606,14 @@ export class IntentDecomposerService {
           matchedFilters: matchedPills,
           metadata: {
             stars: r.stars,
-            forks: r.forks,
+            forks: r.forks ?? 0,
             language: r.language,
           },
         }));
       }
-    } catch (err: any) {
-      this.logger.warn(`Prisma repository search error: ${err.message}`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`Prisma repository search error: ${msg}`);
     }
 
     // Fallback mock repositories
