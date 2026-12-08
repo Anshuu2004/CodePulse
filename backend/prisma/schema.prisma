@@ -1874,6 +1874,8 @@ enum ReportScope {
   INDIVIDUAL
   TEAM
   SYSTEM
+}
+
 model RepositoryQualityScorecard {
   id                 String     @id @default(uuid())
   repositoryId       String     @unique
@@ -1891,6 +1893,8 @@ model RepositoryQualityScorecard {
 
   @@index([repositoryId])
   @@map("repository_quality_scorecards")
+}
+
 enum FraudAlertStatus {
   FLAGGED
   QUARANTINED

@@ -1,23 +1,21 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { VectorRagDocsService } from './vector-rag-docs.service';
 
-class VectorRagDocsService {
-  constructor() {
-    this.documents = [
-      { docId: 'd1', library: 'rust-std', symbol: 'Vec::with_capacity', content: 'Constructs empty Vec' },
-      { docId: 'd2', library: 'python-heapq', symbol: 'heapq.heappop', content: 'Pop smallest item' }
-    ];
-  }
+describe('VectorRagDocsService (#7553)', () => {
+  it('indexes and searches developer documentation chunks', () => {
+    const rag = new VectorRagDocsService();
+    const initialSize = rag.getIndexSize();
 
-  searchDocs(query, limit = 5) {
-    const q = query.toLowerCase();
-    return this.documents.filter(d => d.symbol.toLowerCase().includes(q) || d.content.toLowerCase().includes(q)).slice(0, limit);
-  }
-}
+    rag.indexDocument({
+      docId: 'doc-ts-map',
+      library: 'typescript-std',
+      symbol: 'Map.prototype.get',
+      content: 'Returns a specified element from a Map object.',
+      score: 0.98,
+    });
 
-test('VectorRagDocsService: performs semantic search on standard library documents', () => {
-  const rag = new VectorRagDocsService();
-  const results = rag.searchDocs('Vec');
-  assert.equal(results.length, 1);
-  assert.equal(results[0].symbol, 'Vec::with_capacity');
+    expect(rag.getIndexSize()).toBe(initialSize + 1);
+    const matches = rag.searchDocs('Map.prototype.get');
+    expect(matches).toHaveLength(1);
+    expect(matches[0].docId).toBe('doc-ts-map');
+  });
 });

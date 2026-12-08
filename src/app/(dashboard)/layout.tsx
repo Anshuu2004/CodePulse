@@ -31,10 +31,17 @@ export default function DashboardLayout({
 }) {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [retryState, setRetryState] = useState<{ attempt: number; secondsLeft: number }>({
+    attempt: 0,
+    secondsLeft: 2,
+  });
   const isMobile = useIsMobile();
   const router = useRouter();
   const hasToken = useHasAuthToken();
   const { data: user, isLoading, isError, error, refetch } = useCurrentUser();
+  const isUnauthorizedError =
+    axios.isAxiosError(error) && error.response?.status === 401;
+  const shouldAutoRetry = hasToken && isError && !isUnauthorizedError;
 
   const showShortcuts = useCallback(() => setShortcutsOpen(true), []);
   useShortcuts({
@@ -49,16 +56,43 @@ export default function DashboardLayout({
   }, [hasToken, router]);
 
   useEffect(() => {
-    if (
-      hasToken &&
-      isError &&
-      axios.isAxiosError(error) &&
-      error.response?.status === 401
-    ) {
+    if (hasToken && isError && isUnauthorizedError) {
       clearAuthToken();
       router.replace("/login");
     }
-  }, [error, hasToken, isError, router]);
+  }, [hasToken, isError, isUnauthorizedError, router]);
+
+  useEffect(() => {
+    if (!shouldAutoRetry) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      setRetryState((prev) => {
+        if (prev.secondsLeft > 1) {
+          return { ...prev, secondsLeft: prev.secondsLeft - 1 };
+        }
+        const nextAttempt = prev.attempt + 1;
+        const nextDelay = Math.min(30, Math.pow(2, Math.min(nextAttempt, 5)));
+        return { attempt: nextAttempt, secondsLeft: nextDelay };
+      });
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [shouldAutoRetry]);
+
+  useEffect(() => {
+    if (shouldAutoRetry && retryState.attempt > 0) {
+      void refetch();
+    }
+  }, [shouldAutoRetry, retryState.attempt, refetch]);
+
+  const handleManualRetry = useCallback(() => {
+    setRetryState({ attempt: 0, secondsLeft: 2 });
+    void refetch();
+  }, [refetch]);
 
   if (hasToken && isLoading) {
     return (
@@ -76,21 +110,32 @@ export default function DashboardLayout({
   }
 
   if (isError) {
-    if (axios.isAxiosError(error) && error.response?.status === 401) {
+    if (isUnauthorizedError) {
       return null;
     }
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center">
-        <p className="text-muted-foreground">
-          We couldn&apos;t verify your session. Check your connection and try
-          again.
+      <div
+        role="alert"
+        className="flex min-h-screen flex-col items-center justify-center gap-4 p-6 text-center"
+      >
+        <Loader2 className="h-7 w-7 animate-spin text-primary" aria-hidden="true" />
+        <h2 className="text-lg font-semibold text-foreground">
+          Waking up backend...
+        </h2>
+        <p className="max-w-md text-sm text-muted-foreground">
+          We couldn&apos;t verify your session yet because the API server may be
+          starting up or temporarily unreachable. Retrying automatically in{" "}
+          <span className="font-mono font-semibold text-foreground">
+            {retryState.secondsLeft}s
+          </span>{" "}
+          (attempt {retryState.attempt + 1}).
         </p>
         <button
           type="button"
-          onClick={() => void refetch()}
+          onClick={handleManualRetry}
           className="rounded-xl bg-primary px-5 py-2.5 font-medium text-primary-foreground"
         >
-          Retry
+          Retry now
         </button>
       </div>
     );

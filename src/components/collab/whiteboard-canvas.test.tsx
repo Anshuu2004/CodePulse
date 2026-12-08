@@ -56,4 +56,28 @@ describe("WhiteboardCanvas & ShapeDrawer (Coordinate Transforms, Binary Delta, I
     const directMermaid = exportDiagramToMermaid(DEFAULT_WHITEBOARD_ELEMENTS);
     expect(directMermaid).toContain("Postgres Primary");
   });
+
+  it("renders shapes declaratively in React JSX without interpreting HTML/XSS payloads in labels or colors", () => {
+    const maliciousElements = [
+      {
+        id: "xss-1",
+        kind: "SERVICE_RECTANGLE" as const,
+        label: '<script>alert(1)</script><img src=x onerror=alert(2)>',
+        x: 40,
+        y: 50,
+        width: 140,
+        height: 60,
+        color: '" onload="alert(3)',
+      },
+    ];
+
+    render(<WhiteboardCanvas initialElements={maliciousElements} />);
+
+    const stage = screen.getByTestId("whiteboard-svg-stage");
+    expect(stage.querySelector("script")).toBeNull();
+    expect(stage.querySelector("img")).toBeNull();
+    expect(stage.querySelector("text")?.textContent).toBe(
+      '<script>alert(1)</script><img src=x onerror=alert(2)>'
+    );
+  });
 });

@@ -1,7 +1,9 @@
 import {
   Controller,
+  ForbiddenException,
   Get,
   Param,
+  Req,
   Res,
   Headers,
   HttpStatus,
@@ -9,9 +11,12 @@ import {
   Body,
   Delete,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiParam, ApiBody, ApiQuery } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../../common/guards/roles.guard';
 import { MmapStorageService } from './mmap-storage.service';
 import type { MmapEngineStats } from './mmap-storage.service';
 import { MmapAssetsService } from './mmap-assets.service';
@@ -34,6 +39,7 @@ import type {
 } from './hsm.service';
 
 @ApiTags('storage')
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('storage')
 export class StorageController {
   constructor(
@@ -44,7 +50,20 @@ export class StorageController {
     private readonly hsmService: HsmService,
   ) {}
 
+  private assertDraftOwnership(
+    req: { user?: { id?: string; sub?: string; role?: string } } | undefined,
+    targetUserId: string,
+  ): void {
+    const authUserId = req?.user?.id || req?.user?.sub;
+    const role = req?.user?.role;
+    const isAdmin = role === UserRole.ADMIN || role === UserRole.SUPER_ADMIN;
+    if (authUserId && targetUserId !== authUserId && !isAdmin) {
+      throw new ForbiddenException('Access denied for another user workspace state');
+    }
+  }
+
   @Get('rocksdb/stats')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Get embedded RocksDB LSM-Tree key-value store metrics',
   })
@@ -53,6 +72,7 @@ export class StorageController {
   }
 
   @Get('rocksdb/benchmark')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Run high-throughput RocksDB key-value lookup benchmark (50,000+ ops/sec, sub-0.2ms latency #549)',
   })
@@ -65,6 +85,7 @@ export class StorageController {
   }
 
   @Post('rocksdb/compact')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Trigger manual SSTable disk compaction and reclaim stale key space',
   })
@@ -141,7 +162,11 @@ export class StorageController {
     summary: 'Save transient unsaved editor draft with microsecond write latency in RocksDB',
   })
   @ApiBody({ description: 'Editor draft payload' })
-  async saveDraft(@Body() draft: UnsavedDraftState) {
+  async saveDraft(
+    @Body() draft: UnsavedDraftState,
+    @Req() req?: { user?: { id?: string; sub?: string; role?: string } },
+  ) {
+    this.assertDraftOwnership(req, draft.userId);
     await this.workspaceState.saveDraft(draft);
     return { success: true, key: this.workspaceState.getWorkspaceKey(draft.userId, draft.fileId) };
   }
@@ -155,7 +180,9 @@ export class StorageController {
   async getDraft(
     @Param('userId') userId: string,
     @Param('fileId') fileId: string,
+    @Req() req?: { user?: { id?: string; sub?: string; role?: string } },
   ) {
+    this.assertDraftOwnership(req, userId);
     const draft = await this.workspaceState.getDraft(userId, fileId);
     return { success: true, draft };
   }
@@ -168,11 +195,14 @@ export class StorageController {
     @Body('userId') userId: string,
     @Body('fileIds') fileIds: string[],
     @Body('commitSha') commitSha?: string,
+    @Req() req?: { user?: { id?: string; sub?: string; role?: string } },
   ) {
+    this.assertDraftOwnership(req, userId);
     return this.workspaceState.flushCommittedDrafts(userId, fileIds, commitSha);
   }
 
   @Get('tiers/audit')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary:
       'Audit multi-tier hierarchical storage distribution (Hot NVMe, Warm S3, Cold Glacier) and cost savings',
@@ -208,6 +238,7 @@ export class StorageController {
   }
 
   @Post('hsm/lifecycle')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary:
       'Trigger HSM lifecycle policy tiering migration (>30d to Warm S3, >90d to Cold Glacier)',
@@ -217,6 +248,7 @@ export class StorageController {
   }
 
   @Post('hsm/restore/:assetId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Initiate on-demand AWS S3 Glacier restoration for an archived cold asset',
   })
@@ -230,6 +262,7 @@ export class StorageController {
   }
 
   @Get('hsm/restore/status/:assetId')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Check ongoing Glacier asset restoration progress and estimated availability',
   })
@@ -241,6 +274,7 @@ export class StorageController {
   }
 
   @Get('mmap/benchmark')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary:
       'Benchmark memory-mapped file (mmap) zero-copy throughput vs standard fs.readFile (4x throughput, sub-ms read times)',
@@ -255,6 +289,7 @@ export class StorageController {
 
   @Get('mmap/stats')
   @Get('monaco/stats')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Get Memory-Mapped File (mmap) Storage Engine zero-copy performance metrics',
   })
@@ -264,6 +299,7 @@ export class StorageController {
 
   @Post('mmap/reload/*assetKey')
   @Post('monaco/reload/*assetKey')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @ApiOperation({
     summary: 'Hot-reload and remap a Monaco asset into virtual memory without restart',
   })

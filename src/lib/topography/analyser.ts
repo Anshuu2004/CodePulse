@@ -96,9 +96,10 @@ export function analyzeSourceCode(
     const resolvedImports = rawImports
         .filter((imp) => imp.startsWith('.') || imp.startsWith('@/'))
         .map((imp) => {
-            const targetAbs = imp.startsWith('@/')
-                ? path.join(rootDir, 'src', imp.slice(2))
-                : path.resolve(path.dirname(filePath), imp);
+            if (imp.startsWith('@/')) {
+                return path.posix.normalize(imp.replace(/^@\//, 'src/').replace(/\\/g, '/'));
+            }
+            const targetAbs = path.resolve(path.dirname(filePath), imp);
             return path.relative(rootDir, targetAbs).replace(/\\/g, '/');
         });
 

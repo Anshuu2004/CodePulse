@@ -161,7 +161,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
 
 Input.displayName = "Input";
 
-export interface SearchInputProps extends Omit<InputProps, "type"> {}
+export type SearchInputProps = Omit<InputProps, "type">;
 
 const SearchInput = React.forwardRef<HTMLInputElement, SearchInputProps>(
   (props, ref) => {

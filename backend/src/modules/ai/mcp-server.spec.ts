@@ -1,37 +1,20 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { McpServerService } from './mcp-server.service';
 
-class McpServerService {
-  constructor() {
-    this.tools = new Map();
-    this.registerTool({
-      name: 'analyze_ast',
-      description: 'Parses code and returns AST metrics',
-      parameters: {}
+describe('McpServerService (#7553)', () => {
+  it('registers, lists, and executes MCP tools', async () => {
+    const server = new McpServerService();
+
+    expect(server.listTools().length).toBeGreaterThanOrEqual(2);
+    server.registerTool({
+      name: 'lint_code',
+      description: 'Runs static lint rules',
+      parameters: { code: 'string' },
     });
-  }
 
-  registerTool(tool) {
-    this.tools.set(tool.name, tool);
-  }
-
-  listTools() {
-    return Array.from(this.tools.values());
-  }
-
-  async executeTool(toolName, args) {
-    if (!this.tools.has(toolName)) throw new Error('Not found');
-    return { success: true, result: { tool: toolName } };
-  }
-}
-
-test('McpServerService: exposes code analysis tools via Model Context Protocol', async () => {
-  const mcp = new McpServerService();
-  const tools = mcp.listTools();
-  assert.equal(tools.length, 1);
-  assert.equal(tools[0].name, 'analyze_ast');
-
-  const res = await mcp.executeTool('analyze_ast', { code: 'let x = 1;' });
-  assert.equal(res.success, true);
-  assert.equal(res.result.tool, 'analyze_ast');
+    const res = await server.executeTool('lint_code', { code: 'const x = 1;' });
+    expect(res.success).toBe(true);
+    await expect(server.executeTool('unknown_tool', {})).rejects.toThrow(
+      /MCP tool not found/,
+    );
+  });
 });

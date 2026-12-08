@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { motion, AnimatePresence } from "motion/react";
+import { HorizontalScrollContainer } from "@/components/ui/horizontal-scroll-container";
 import {
   Code2,
   GitCommit,
@@ -391,8 +392,11 @@ export function DeveloperSkillMatrix({
           </div>
 
           {/* Heatmap Grid */}
-          <div className="w-full overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-white/10">
-            <div className="min-w-[720px] grid grid-rows-7 grid-flow-col gap-1.5 p-3 rounded-2xl bg-black/40 border border-white/5">
+          <HorizontalScrollContainer
+            ariaLabel="52-Week activity heatmap"
+            scrollClassName="scrollbar-thin scrollbar-thumb-white/10"
+          >
+            <div className="min-w-[600px] sm:min-w-[720px] grid grid-rows-7 grid-flow-col gap-1.5 p-3 rounded-2xl bg-black/40 border border-white/5">
               {heatmapDays.map((day) => (
                 <div
                   key={day.date}
@@ -405,7 +409,7 @@ export function DeveloperSkillMatrix({
                 />
               ))}
             </div>
-          </div>
+          </HorizontalScrollContainer>
         </div>
       )}
 

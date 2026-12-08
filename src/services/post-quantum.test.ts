@@ -60,6 +60,20 @@ describe('PostQuantumClient (#548 ML-KEM / Kyber & ML-DSA / Dilithium)', () => {
       expect(decap.success).toBe(false);
       expect(decap.sharedSecret).not.toBe(encap.sharedSecret);
     });
+
+    it('sustains average ML-KEM-768 encapsulate+decapsulate latency well under 5ms across iterations', () => {
+      const keys = client.generateKemKeyPair();
+      const iterations = 25;
+      const start = performance.now();
+      for (let i = 0; i < iterations; i++) {
+        const encap = client.encapsulate(keys.publicKey);
+        const decap = client.decapsulate(encap.ciphertext, keys.secretKey);
+        expect(decap.success).toBe(true);
+        expect(decap.sharedSecret).toBe(encap.sharedSecret);
+      }
+      const avgMs = (performance.now() - start) / iterations;
+      expect(avgMs).toBeLessThan(5);
+    });
   });
 
   describe('ML-DSA-65 (Crystals-Dilithium Signatures)', () => {

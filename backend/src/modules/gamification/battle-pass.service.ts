@@ -337,6 +337,79 @@ export class BattlePassService {
   }
 
   /**
+   * Loads persisted progress from Prisma if available before falling back to in-memory cache.
+   */
+  async loadOrCreateProgress(
+    userId: string,
+    seasonNumber = 1,
+  ): Promise<BattlePassSnapshot> {
+    const key = `${userId}:s${seasonNumber}`;
+    const existingMem = this.memoryProgress.get(key);
+    if (existingMem) {
+      return existingMem;
+    }
+
+    if (this.prisma) {
+      try {
+        const prismaAny = this.prisma as unknown as {
+          userBattlePassProgress?: {
+            findUnique: (args: unknown) => Promise<{
+              totalXp: number;
+              currentTier: number;
+              isEliteUnlocked: boolean;
+              claimedFree?: number[];
+              claimedElite?: number[];
+            } | null>;
+          };
+          userInventoryItem?: {
+            findMany: (args: unknown) => Promise<BattlePassRewardSpec[]>;
+          };
+        };
+        if (prismaAny.userBattlePassProgress) {
+          const row = await prismaAny.userBattlePassProgress.findUnique({
+            where: { userId_seasonNumber: { userId, seasonNumber } },
+          });
+          if (row) {
+            const snap = this.getOrCreateProgress(userId, seasonNumber, row.isEliteUnlocked);
+            snap.totalXp = row.totalXp;
+            snap.currentTier = this.computeTierFromXp(row.totalXp);
+            snap.xpForCurrentTier = this.computeXpRequiredForTier(snap.currentTier);
+            snap.xpForNextTier =
+              snap.currentTier < MAX_BATTLE_PASS_TIER
+                ? this.computeXpRequiredForTier(snap.currentTier + 1)
+                : snap.xpForCurrentTier;
+            snap.claimedFree = Array.isArray(row.claimedFree) ? row.claimedFree : [];
+            snap.claimedElite = Array.isArray(row.claimedElite) ? row.claimedElite : [];
+            if (prismaAny.userInventoryItem) {
+              const inv = await prismaAny.userInventoryItem.findMany({ where: { userId } });
+              if (Array.isArray(inv) && inv.length > 0) {
+                snap.inventory = inv;
+              }
+            }
+            return snap;
+          }
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logger.warn(`Battle Pass hydrate fallback: ${msg}`);
+      }
+    }
+
+    return this.getOrCreateProgress(userId, seasonNumber, false);
+  }
+
+  async setEliteUnlocked(
+    userId: string,
+    isEliteUnlocked: boolean,
+    seasonNumber = 1,
+  ): Promise<BattlePassSnapshot> {
+    const snap = await this.loadOrCreateProgress(userId, seasonNumber);
+    snap.isEliteUnlocked = Boolean(isEliteUnlocked);
+    await this.syncProgressToPrisma(snap);
+    return snap;
+  }
+
+  /**
    * Transitions a user to a new Battle Pass season (resetting XP & tier to 1)
    * while preserving 100% of permanently unlocked cosmetics in their inventory.
    */

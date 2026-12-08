@@ -7,15 +7,34 @@ export interface FollowerUser {
   avatar?: string;
 }
 
+export interface FollowRelationship {
+  followingId?: string;
+  followerId?: string;
+  following?: FollowerUser;
+  follower?: FollowerUser;
+}
+
+type FollowListResponse =
+  | FollowRelationship[]
+  | { data?: FollowRelationship[] };
+
+function unwrapFollowRelationships(payload: FollowListResponse | undefined): FollowRelationship[] {
+  if (!payload) return [];
+  if (Array.isArray(payload)) return payload;
+  return Array.isArray(payload.data) ? payload.data : [];
+}
+
 export function useFollowStatus(targetUserId?: string, targetUsername?: string) {
   const queryClient = useQueryClient();
+  const followingQueryKey = ['friends', 'following', 'me'] as const;
+  const followersQueryKey = ['friends', 'followers', targetUserId || targetUsername] as const;
 
-  const followingQuery = useQuery({
-    queryKey: ['friends', 'following', 'me'],
+  const followingQuery = useQuery<FollowRelationship[]>({
+    queryKey: followingQueryKey,
     queryFn: async () => {
       try {
-        const res = await apiClient.get<any>('/friends/123/following');
-        return res.data?.data || res.data || [];
+        const res = await apiClient.get<FollowListResponse>('/friends/123/following');
+        return unwrapFollowRelationships(res.data);
       } catch {
         return [];
       }
@@ -23,14 +42,14 @@ export function useFollowStatus(targetUserId?: string, targetUsername?: string) 
     staleTime: 60 * 1000,
   });
 
-  const followersQuery = useQuery({
-    queryKey: ['friends', 'followers', targetUserId || targetUsername],
+  const followersQuery = useQuery<FollowRelationship[]>({
+    queryKey: followersQueryKey,
     queryFn: async () => {
       if (!targetUserId && !targetUsername) return [];
       try {
         const id = targetUserId || targetUsername;
-        const res = await apiClient.get<any>(`/friends/${id}/followers`);
-        return res.data?.data || res.data || [];
+        const res = await apiClient.get<FollowListResponse>(`/friends/${id}/followers`);
+        return unwrapFollowRelationships(res.data);
       } catch {
         return [];
       }
@@ -40,10 +59,10 @@ export function useFollowStatus(targetUserId?: string, targetUsername?: string) 
 
   const isFollowing = Boolean(
     followingQuery.data?.some(
-      (f: any) =>
+      (f: FollowRelationship) =>
         (targetUserId && (f.followingId === targetUserId || f.following?.id === targetUserId)) ||
-        (targetUsername && f.following?.username?.toLowerCase() === targetUsername.toLowerCase())
-    )
+        (targetUsername && f.following?.username?.toLowerCase() === targetUsername.toLowerCase()),
+    ),
   );
 
   const followMutation = useMutation({
@@ -51,24 +70,27 @@ export function useFollowStatus(targetUserId?: string, targetUsername?: string) 
       return apiClient.post(`/friends/follow/${id}`);
     },
     onMutate: async (id: string) => {
-      await queryClient.cancelQueries({ queryKey: ['friends', 'following', 'me'] });
-      const previous = queryClient.getQueryData(['friends', 'following', 'me']);
+      await queryClient.cancelQueries({ queryKey: followingQueryKey });
+      const previous = queryClient.getQueryData<FollowRelationship[]>(followingQueryKey);
 
-      queryClient.setQueryData(['friends', 'following', 'me'], (old: any[] = []) => [
-        ...old,
-        { followingId: id, following: { id, username: targetUsername } },
-      ]);
+      queryClient.setQueryData<FollowRelationship[]>(
+        followingQueryKey,
+        (old: FollowRelationship[] = []) => [
+          ...old,
+          { followingId: id, following: { id, username: targetUsername || '' } },
+        ],
+      );
 
       return { previous };
     },
     onError: (_err, _id, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(['friends', 'following', 'me'], context.previous);
+        queryClient.setQueryData(followingQueryKey, context.previous);
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['friends', 'following', 'me'] });
-      queryClient.invalidateQueries({ queryKey: ['friends', 'followers', targetUserId || targetUsername] });
+      void queryClient.invalidateQueries({ queryKey: followingQueryKey });
+      void queryClient.invalidateQueries({ queryKey: followersQueryKey });
     },
   });
 
@@ -77,23 +99,27 @@ export function useFollowStatus(targetUserId?: string, targetUsername?: string) 
       return apiClient.delete(`/friends/follow/${id}`);
     },
     onMutate: async (id: string) => {
-      await queryClient.cancelQueries({ queryKey: ['friends', 'following', 'me'] });
-      const previous = queryClient.getQueryData(['friends', 'following', 'me']);
+      await queryClient.cancelQueries({ queryKey: followingQueryKey });
+      const previous = queryClient.getQueryData<FollowRelationship[]>(followingQueryKey);
 
-      queryClient.setQueryData(['friends', 'following', 'me'], (old: any[] = []) =>
-        old.filter((f: any) => f.followingId !== id && f.following?.id !== id)
+      queryClient.setQueryData<FollowRelationship[]>(
+        followingQueryKey,
+        (old: FollowRelationship[] = []) =>
+          old.filter(
+            (f: FollowRelationship) => f.followingId !== id && f.following?.id !== id,
+          ),
       );
 
       return { previous };
     },
     onError: (_err, _id, context) => {
       if (context?.previous) {
-        queryClient.setQueryData(['friends', 'following', 'me'], context.previous);
+        queryClient.setQueryData(followingQueryKey, context.previous);
       }
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['friends', 'following', 'me'] });
-      queryClient.invalidateQueries({ queryKey: ['friends', 'followers', targetUserId || targetUsername] });
+      void queryClient.invalidateQueries({ queryKey: followingQueryKey });
+      void queryClient.invalidateQueries({ queryKey: followersQueryKey });
     },
   });
 
@@ -102,11 +128,11 @@ export function useFollowStatus(targetUserId?: string, targetUsername?: string) 
     followersCount: followersQuery.data?.length,
     follow: (
       id: string,
-      options?: { onSuccess?: () => void; onError?: (err: unknown) => void; onSettled?: () => void }
+      options?: { onSuccess?: () => void; onError?: (err: unknown) => void; onSettled?: () => void },
     ) => followMutation.mutate(id, options),
     unfollow: (
       id: string,
-      options?: { onSuccess?: () => void; onError?: (err: unknown) => void; onSettled?: () => void }
+      options?: { onSuccess?: () => void; onError?: (err: unknown) => void; onSettled?: () => void },
     ) => unfollowMutation.mutate(id, options),
     isPending: followMutation.isPending || unfollowMutation.isPending,
   };

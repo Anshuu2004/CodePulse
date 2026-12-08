@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
+import React, { useState, useTransition } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { UserPlus, UserCheck, UserMinus, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -29,28 +29,36 @@ export function FollowButton({
     targetUsername
   );
 
-  const [isFollowing, setIsFollowing] = useState<boolean>(initialFollowing || apiIsFollowing);
-  const [followersCount, setFollowersCount] = useState<number>(initialFollowersCount);
+  const targetKey = targetUserId || targetUsername;
+  const baseFollowing = initialFollowing || Boolean(apiIsFollowing);
+  const [optimisticOverride, setOptimisticOverride] = useState<{
+    targetKey: string;
+    following: boolean;
+    count: number;
+  } | null>(null);
   const [isHovered, setIsHovered] = useState<boolean>(false);
   const [isPending, startTransition] = useTransition();
 
-  // Sync if api query finishes
-  useEffect(() => {
-    if (apiIsFollowing !== undefined) {
-      setIsFollowing(apiIsFollowing);
-    }
-  }, [apiIsFollowing]);
+  const isFollowing =
+    optimisticOverride && optimisticOverride.targetKey === targetKey
+      ? optimisticOverride.following
+      : baseFollowing;
+  const followersCount =
+    optimisticOverride && optimisticOverride.targetKey === targetKey
+      ? optimisticOverride.count
+      : initialFollowersCount;
 
   const handleToggleFollow = async (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
 
-    const nextFollowing = !isFollowing;
-    const nextCount = nextFollowing ? followersCount + 1 : Math.max(0, followersCount - 1);
+    const prevFollowing = isFollowing;
+    const prevCount = followersCount;
+    const nextFollowing = !prevFollowing;
+    const nextCount = nextFollowing ? prevCount + 1 : Math.max(0, prevCount - 1);
 
     // Optimistic UI update
-    setIsFollowing(nextFollowing);
-    setFollowersCount(nextCount);
+    setOptimisticOverride({ targetKey, following: nextFollowing, count: nextCount });
     onFollowChange?.(nextFollowing, nextCount);
 
     startTransition(async () => {
@@ -62,12 +70,10 @@ export function FollowButton({
           unfollow(targetUserId || targetUsername);
           toast.success(`Unfollowed @${targetUsername}`);
         }
-      } catch (err) {
+      } catch {
         // Rollback on error
-        setIsFollowing(!nextFollowing);
-        const rollbackCount = !nextFollowing ? followersCount + 1 : Math.max(0, followersCount - 1);
-        setFollowersCount(rollbackCount);
-        onFollowChange?.(!nextFollowing, rollbackCount);
+        setOptimisticOverride({ targetKey, following: prevFollowing, count: prevCount });
+        onFollowChange?.(prevFollowing, prevCount);
         toast.error(`Failed to update follow status for @${targetUsername}`);
       }
     });

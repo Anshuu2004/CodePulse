@@ -142,8 +142,12 @@ export function BattleIntro({
           )}
         </div>
 
-        <div className="h-8 relative overflow-hidden flex items-center justify-center">
-          <AnimatePresence mode="wait">
+        <div
+          role="status"
+          aria-live="polite"
+          className="h-8 relative overflow-hidden flex items-center justify-center"
+        >
+          <AnimatePresence>
             <motion.div
               key={stepIndex}
               initial={{ y: 20, opacity: 0 }}

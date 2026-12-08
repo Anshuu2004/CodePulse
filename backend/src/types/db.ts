@@ -21,6 +21,11 @@ export interface IndexBloatReport {
   reindexSql: string;
 }
 
+export interface ReindexPlan extends IndexBloatReport {
+  concurrent?: boolean;
+  estimatedDurationMs?: number;
+}
+
 export interface ReplicaLagMeasurement {
   region: string;
   lagMs: number;

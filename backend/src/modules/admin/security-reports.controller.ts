@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../../common/guards/roles.guard';
 
 export type ViolationSeverity = 'low' | 'medium' | 'high' | 'critical';
 
@@ -52,6 +54,8 @@ export function detectXssProbing(payloadText: string): string[] {
   return matched;
 }
 
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller('api/v1/security')
 export class SecurityReportsController {
   private readonly reports: ParsedCspViolation[] = [];

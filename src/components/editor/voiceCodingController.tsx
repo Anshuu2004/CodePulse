@@ -183,7 +183,7 @@ export default function VoiceCodingController() {
                                     key={imp.symbol}
                                     className="rounded border border-cyan-500/40 bg-slate-900 px-2 py-0.5 font-mono text-cyan-300"
                                 >
-                                    {imp.symbol} from '{imp.importPath}'
+                                    {imp.symbol} from &apos;{imp.importPath}&apos;
                                 </span>
                             ))}
                         </div>

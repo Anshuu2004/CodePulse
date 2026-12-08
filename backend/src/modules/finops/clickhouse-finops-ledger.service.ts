@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy, Optional } from '@nestjs/common';
-import { ClickhouseService } from '../analytics/clickhouse.service';
+import { ClickHouseService } from '../analytics/clickhouse.service';
 
 export type FinOpsCostCategory =
   | 'CPU_EBPF'
@@ -59,7 +59,7 @@ export class ClickhouseFinOpsLedgerService implements OnModuleInit, OnModuleDest
   private totalIngestedEntries = 0;
   private totalFlushedEntries = 0;
 
-  constructor(@Optional() private readonly clickhouse?: ClickhouseService) {}
+  constructor(@Optional() private readonly clickhouse?: ClickHouseService) {}
 
   onModuleInit(): void {
     this.logger.log('ClickhouseFinOpsLedgerService initialized with 250ms batch buffer');

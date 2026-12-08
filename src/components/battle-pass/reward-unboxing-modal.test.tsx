@@ -86,4 +86,25 @@ describe("RewardUnboxingModal", () => {
     fireEvent.click(equipBtn);
     expect(onEquipMock).toHaveBeenCalledWith(mockReward);
   });
+
+  it("clears pending unbox and close timers on unmount", () => {
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+    const onCloseMock = vi.fn();
+    const { unmount } = render(
+      <RewardUnboxingModal
+        isOpen={true}
+        onClose={onCloseMock}
+        reward={mockReward}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("open-mystery-crate-btn"));
+    unmount();
+
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(onCloseMock).not.toHaveBeenCalled();
+  });
 });

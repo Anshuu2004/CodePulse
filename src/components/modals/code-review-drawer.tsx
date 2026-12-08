@@ -151,7 +151,17 @@ export function CodeReviewDrawer({
   onAddComment,
 }: CodeReviewDrawerProps) {
   const [filterSeverity, setFilterSeverity] = useState<"ALL" | ReviewSeverity | "RESOLVED">("ALL");
-  const [comments, setComments] = useState<ReviewComment[]>([...reviewData.comments]);
+  const [commentOverrides, setCommentOverrides] = useState<{
+    source: readonly ReviewComment[];
+    comments: ReviewComment[];
+  }>(() => ({
+    source: reviewData.comments,
+    comments: [...reviewData.comments],
+  }));
+  const comments =
+    commentOverrides.source === reviewData.comments
+      ? commentOverrides.comments
+      : reviewData.comments;
   const [verdict, setVerdict] = useState<ReviewVerdict>("APPROVE");
   const [summaryComment, setSummaryComment] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -163,17 +173,26 @@ export function CodeReviewDrawer({
 
   const drawerRef = useRef<HTMLDivElement>(null);
   const previousActiveElementRef = useRef<HTMLElement | null>(null);
+  const submitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync incoming review data comments
   useEffect(() => {
-    setComments([...reviewData.comments]);
-  }, [reviewData.comments]);
+    return () => {
+      if (submitTimerRef.current) {
+        clearTimeout(submitTimerRef.current);
+        submitTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Handle comment resolution toggle
   const handleToggleResolve = (commentId: string) => {
-    setComments((prev) =>
-      prev.map((c) => (c.id === commentId ? { ...c, resolved: !c.resolved } : c))
-    );
+    setCommentOverrides((prev) => {
+      const base = prev.source === reviewData.comments ? prev.comments : reviewData.comments;
+      return {
+        source: reviewData.comments,
+        comments: base.map((c) => (c.id === commentId ? { ...c, resolved: !c.resolved } : c)),
+      };
+    });
     if (onResolveComment) {
       onResolveComment(commentId);
     }
@@ -200,7 +219,13 @@ export function CodeReviewDrawer({
       resolved: false,
     };
 
-    setComments((prev) => [newComment, ...prev]);
+    setCommentOverrides((prev) => {
+      const base = prev.source === reviewData.comments ? prev.comments : reviewData.comments;
+      return {
+        source: reviewData.comments,
+        comments: [newComment, ...base],
+      };
+    });
     if (onAddComment) {
       onAddComment({
         filePath: newFilePath,
@@ -220,7 +245,11 @@ export function CodeReviewDrawer({
     if (onSubmitReview) {
       onSubmitReview(verdict, summaryComment);
     }
-    setTimeout(() => {
+    if (submitTimerRef.current) {
+      clearTimeout(submitTimerRef.current);
+    }
+    submitTimerRef.current = setTimeout(() => {
+      submitTimerRef.current = null;
       setIsSubmitting(false);
       onClose();
     }, 300);

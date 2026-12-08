@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Flame, Rocket, Zap, Heart, PartyPopper } from "lucide-react";
 
 export interface HypeTickEvent {
@@ -25,15 +25,29 @@ export const LiveHypeMeter: React.FC<LiveHypeMeterProps> = ({
   const [hypeIndex, setHypeIndex] = useState(initialHypeIndex);
   const [isStormActive, setIsStormActive] = useState(false);
   const [particles, setParticles] = useState<Array<{ id: number; emoji: string; x: number }>>([]);
+  const particleIdRef = useRef(0);
+  const cleanupTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  useEffect(() => {
+    const timers = cleanupTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
 
   const handleEmojiClick = (emoji: string) => {
-    // Add local particle immediately for responsive UI
-    const id = Date.now() + Math.random();
-    setParticles((prev) => [...prev.slice(-20), { id, emoji, x: Math.random() * 80 + 10 }]);
+    // Add local particle immediately for responsive UI using monotonic IDs
+    particleIdRef.current += 1;
+    const id = particleIdRef.current;
+    const horizontalOffset = ((id * 29) % 80) + 10;
+    setParticles((prev) => [...prev.slice(-20), { id, emoji, x: horizontalOffset }]);
 
-    setTimeout(() => {
+    const timerId = setTimeout(() => {
+      cleanupTimersRef.current.delete(timerId);
       setParticles((prev) => prev.filter((p) => p.id !== id));
     }, 1200);
+    cleanupTimersRef.current.add(timerId);
 
     if (onReact) {
       onReact(emoji);

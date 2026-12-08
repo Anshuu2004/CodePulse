@@ -466,6 +466,18 @@ export function encodeBattleEvent(env: BattleEventEnvelope): Uint8Array {
   return w.toUint8Array();
 }
 
+function parseBattleEventType(value: string): BattleEventEnvelope['eventType'] {
+  if (
+    value === 'keystroke' ||
+    value === 'cursor' ||
+    value === 'test_result' ||
+    value === 'match_status'
+  ) {
+    return value;
+  }
+  return 'keystroke';
+}
+
 export function decodeBattleEvent(buf: Uint8Array | ArrayBuffer): BattleEventEnvelope {
   const r = new BinaryReader(buf);
   const env: BattleEventEnvelope = {
@@ -479,7 +491,7 @@ export function decodeBattleEvent(buf: Uint8Array | ArrayBuffer): BattleEventEnv
     switch (fieldNumber) {
       case 1: env.version = r.readVarint(); break;
       case 2: env.timestamp = r.readVarint64(); break;
-      case 3: env.eventType = r.readString() as any; break;
+      case 3: env.eventType = parseBattleEventType(r.readString()); break;
       case 4:
         env.eventType = 'keystroke';
         env.keystroke = decodeKeystrokeDelta(r.readBytes());

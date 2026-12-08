@@ -9,13 +9,11 @@ import {
 } from '@nestjs/websockets';
 import { Logger } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
+import { WS_CORS_OPTIONS } from '../../common/config/ws-cors';
 
 @WebSocketGateway({
   namespace: '/voice-assistant',
-  cors: {
-    origin: '*',
-    credentials: true,
-  },
+  cors: WS_CORS_OPTIONS,
 })
 export class VoiceAssistantGateway implements OnGatewayConnection, OnGatewayDisconnect {
   private readonly logger = new Logger(VoiceAssistantGateway.name);

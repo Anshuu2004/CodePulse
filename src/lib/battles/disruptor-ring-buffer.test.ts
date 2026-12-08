@@ -29,6 +29,7 @@ describe('DisruptorRingBuffer, BattlesGateway & BattlesService (#530)', () => {
       },
     });
 
+    let sequenceMismatchCount = 0;
     const startMs = performance.now();
     for (let i = 0; i < totalEvents; i++) {
       const seq = gateway.ingestFrame({
@@ -37,7 +38,9 @@ describe('DisruptorRingBuffer, BattlesGateway & BattlesService (#530)', () => {
         keyCode: 65 + (i % 26),
         timestampUs: 10_000_000 + i * 10,
       });
-      expect(seq).toBe(i);
+      if (seq !== i) {
+        sequenceMismatchCount += 1;
+      }
     }
 
     let drainedCount = 0;
@@ -48,6 +51,7 @@ describe('DisruptorRingBuffer, BattlesGateway & BattlesService (#530)', () => {
     }
     const elapsedMs = performance.now() - startMs;
 
+    expect(sequenceMismatchCount).toBe(0);
     expect(drainedCount).toBe(totalEvents);
     expect(elapsedMs).toBeLessThan(2000);
 

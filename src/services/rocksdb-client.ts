@@ -23,12 +23,19 @@ export interface FileSymbolTable {
   parsedAt: number;
 }
 
+export interface AstNode {
+  type: string;
+  body?: AstNode[];
+  line?: number;
+  [key: string]: unknown;
+}
+
 export interface ParsedAstPayload {
   commitSha: string;
   filePath: string;
   language: string;
   nodeCount: number;
-  ast: any;
+  ast: AstNode | Record<string, unknown>;
   tokensCount: number;
   parsedAt: number;
 }
@@ -116,7 +123,7 @@ export class ClientBloomFilter {
  */
 export class ClientRocksDbManager {
   private readonly baseUrl: string;
-  private readonly localLruCache = new Map<string, { value: any; timestamp: number }>();
+  private readonly localLruCache = new Map<string, { value: unknown; timestamp: number }>();
   private readonly maxLocalCacheEntries: number;
 
   constructor(baseUrl = '/api/storage/rocksdb', maxLocalCacheEntries = 1000) {
@@ -236,7 +243,7 @@ export class ClientRocksDbManager {
    * Runs local or remote throughput benchmark verifying 50,000+ key lookups/sec.
    */
   async runClientBenchmark(iterations = 50000): Promise<RocksDbBenchmarkResult> {
-    const memStore = new Map<string, any>();
+    const memStore = new Map<string, { index: number; ast: AstNode }>();
     const keyCount = Math.min(iterations, 2000);
 
     for (let i = 0; i < keyCount; i++) {
@@ -273,7 +280,7 @@ export class ClientRocksDbManager {
     };
   }
 
-  private putLocalCache(key: string, value: any): void {
+  private putLocalCache(key: string, value: unknown): void {
     if (this.localLruCache.size >= this.maxLocalCacheEntries) {
       let oldestKey = '';
       let oldestTime = Infinity;

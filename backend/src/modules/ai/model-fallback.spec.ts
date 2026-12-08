@@ -1,22 +1,21 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { ModelFallbackService } from './model-fallback.service';
 
-class ModelFallbackService {
-  selectModel(health) {
-    if (!health.primaryUp || health.latencyP99Ms > 4000) {
-      return { modelName: 'llama3:8b-instruct', provider: 'local-llama3', isFallback: true };
-    }
-    return { modelName: 'claude-3-5-sonnet', provider: 'anthropic', isFallback: false };
-  }
-}
+describe('ModelFallbackService (#7553)', () => {
+  it('routes to local fallback model on outage or high latency and tracks failures', () => {
+    const fallback = new ModelFallbackService();
 
-test('ModelFallbackService: automatically shifts traffic to local LLaMA3 upon cloud latency spikes', () => {
-  const router = new ModelFallbackService();
-  const normal = router.selectModel({ primaryUp: true, latencyP99Ms: 450 });
-  assert.equal(normal.isFallback, false);
-  assert.equal(normal.provider, 'anthropic');
+    const primary = fallback.selectModel({ primaryUp: true, latencyP99Ms: 500 });
+    expect(primary.isFallback).toBe(false);
+    expect(primary.provider).toBe('anthropic');
 
-  const degraded = router.selectModel({ primaryUp: true, latencyP99Ms: 4500 });
-  assert.equal(degraded.isFallback, true);
-  assert.equal(degraded.provider, 'local-llama3');
+    const degraded = fallback.selectModel({ primaryUp: false, latencyP99Ms: 500 });
+    expect(degraded.isFallback).toBe(true);
+    expect(degraded.provider).toBe('local-llama3');
+
+    const highLatency = fallback.selectModel({ primaryUp: true, latencyP99Ms: 5000 });
+    expect(highLatency.isFallback).toBe(true);
+
+    expect(fallback.recordFailure('anthropic')).toBe(1);
+    expect(fallback.recordFailure('anthropic')).toBe(2);
+  });
 });

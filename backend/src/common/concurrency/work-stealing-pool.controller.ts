@@ -5,7 +5,10 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../../modules/auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../guards/roles.guard';
 import { WorkStealingPoolService } from './work-stealing-pool.service';
 import type {
   TestCasePayload,
@@ -13,6 +16,8 @@ import type {
   WorkStealingPoolMetrics,
 } from './work-stealing.types';
 
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller('execution/work-stealing')
 export class WorkStealingPoolController {
   constructor(private readonly poolService: WorkStealingPoolService) {}

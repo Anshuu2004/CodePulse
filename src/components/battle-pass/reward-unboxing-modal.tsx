@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Gift,
@@ -94,18 +94,28 @@ export function RewardUnboxingModal({
   reward,
   onEquip,
 }: RewardUnboxingModalProps) {
-  const [isOpened, setIsOpened] = useState(false);
-  const [isShaking, setIsShaking] = useState(false);
-  const [equipped, setEquipped] = useState(false);
+  const sessionKey = `${isOpen}:${reward?.tier ?? ""}:${reward?.label ?? ""}`;
+  const [modalState, setModalState] = useState({
+    key: sessionKey,
+    opened: false,
+    shaking: false,
+    equipped: false,
+  });
 
-  // Reset state when a new reward is presented
+  const isOpened = modalState.key === sessionKey && modalState.opened;
+  const isShaking = modalState.key === sessionKey && modalState.shaking;
+  const equipped = modalState.key === sessionKey && modalState.equipped;
+
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  // Clear pending animation/close timers on unmount or session change
   useEffect(() => {
-    if (isOpen) {
-      setIsOpened(false);
-      setIsShaking(false);
-      setEquipped(false);
-    }
-  }, [isOpen, reward]);
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((id) => clearTimeout(id));
+      timers.clear();
+    };
+  }, [sessionKey]);
 
   if (!reward) return null;
 
@@ -113,24 +123,27 @@ export function RewardUnboxingModal({
   const theme = RARITY_THEMES[rarity] || RARITY_THEMES.RARE;
 
   const handleOpenCrate = () => {
-    setIsShaking(true);
-    setTimeout(() => {
-      setIsShaking(false);
-      setIsOpened(true);
+    setModalState({ key: sessionKey, opened: false, shaking: true, equipped: false });
+    const openTimer = setTimeout(() => {
+      timersRef.current.delete(openTimer);
+      setModalState({ key: sessionKey, opened: true, shaking: false, equipped: false });
       triggerUnboxingBurst();
       toast.success(`Unboxed ${reward.label}!`, {
         description: `${reward.rarity} ${reward.category} added to your platform wardrobe.`,
       });
     }, 600);
+    timersRef.current.add(openTimer);
   };
 
   const handleEquipNow = () => {
-    setEquipped(true);
+    setModalState({ key: sessionKey, opened: true, shaking: false, equipped: true });
     onEquip?.(reward);
     toast.success(`${reward.label} equipped successfully!`);
-    setTimeout(() => {
+    const closeTimer = setTimeout(() => {
+      timersRef.current.delete(closeTimer);
       onClose();
     }, 1200);
+    timersRef.current.add(closeTimer);
   };
 
   return (
@@ -171,7 +184,7 @@ export function RewardUnboxingModal({
 
         {/* Modal Content */}
         <div className="px-6 pb-8 -mt-10 relative z-10 flex flex-col items-center text-center">
-          <AnimatePresence mode="wait">
+          <AnimatePresence>
             {!isOpened ? (
               /* Phase 1: Sealed Mystery Crate */
               <motion.div

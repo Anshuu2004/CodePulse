@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Clock, Calendar, Sparkles } from 'lucide-react';
+import { HorizontalScrollContainer } from '@/components/ui/horizontal-scroll-container';
 
 interface CommitPunchcardProps {
   data?: number[][]; // 7 days x 24 hours
@@ -70,8 +71,8 @@ export const CommitPunchcard: React.FC<CommitPunchcardProps> = ({ data }) => {
       </div>
 
       {/* 7 x 24 Matrix Table */}
-      <div className="overflow-x-auto">
-        <div className="min-w-[650px] space-y-2">
+      <HorizontalScrollContainer ariaLabel="Commit punchcard weekly activity grid">
+        <div className="min-w-[560px] sm:min-w-[650px] space-y-2">
           {/* Hour labels */}
           <div className="grid grid-cols-[50px_repeat(24,1fr)] gap-1 text-[10px] font-mono text-muted-foreground text-center">
             <div />
@@ -112,7 +113,7 @@ export const CommitPunchcard: React.FC<CommitPunchcardProps> = ({ data }) => {
             </div>
           ))}
         </div>
-      </div>
+      </HorizontalScrollContainer>
     </div>
   );
 };

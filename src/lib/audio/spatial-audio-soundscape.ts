@@ -93,7 +93,6 @@ export class VoiceActivityDetector {
     let sumSquares = 0;
     let zeroCrossings = 0;
     let highFreqEnergy = 0;
-    let voiceBandEnergy = 0;
 
     for (let i = 0; i < pcm.length; i++) {
       const sample = pcm[i];
@@ -125,8 +124,8 @@ export class VoiceActivityDetector {
     if (energyDb > this.config.noiseThresholdDb && !isTypingNoise) {
       // Speech confidence increases as energy approaches typical vocal levels (-28dB to -14dB)
       const energyFactor = Math.min(1.0, Math.max(0, (energyDb - this.config.noiseThresholdDb) / 22));
-      // Voice fundamental and formants generally keep ZCR in 0.04 - 0.22 range
-      const vocalRhythmFactor = zcr >= 0.03 && zcr <= 0.28 ? 1.0 : 0.6;
+      // Voice fundamental and formants at 48kHz (300Hz-3400Hz) keep ZCR in 0.01 - 0.28 range
+      const vocalRhythmFactor = zcr >= 0.01 && zcr <= 0.28 ? 1.0 : 0.6;
       speechProbability = Number((energyFactor * vocalRhythmFactor).toFixed(3));
     } else if (isTypingNoise) {
       // Suppress keyboard transients

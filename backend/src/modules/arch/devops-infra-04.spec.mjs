@@ -19,4 +19,13 @@ const changelog = releaser.generateChangelog('1.3.0', [c1, c2]);
 assert.ok(changelog.includes('### Features'));
 assert.ok(changelog.includes('**auth:** add MFA verification flow'));
 
+const breakingCommit = releaser.parseCommit('feat(api)!: drop deprecated v1 tokens');
+const vMajor = releaser.calculateNextVersion('1.3.0', [c1, breakingCommit]);
+assert.strictEqual(vMajor.nextVersion, '2.0.0');
+assert.strictEqual(vMajor.bumpType, 'major');
+
+const vPatch = releaser.calculateNextVersion('1.3.0', [c2]);
+assert.strictEqual(vPatch.nextVersion, '1.3.1');
+assert.strictEqual(vPatch.bumpType, 'patch');
+
 console.log('Issue #3084 [DEVOPS-INFRA-04] spec passed successfully.');

@@ -3,14 +3,18 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient, extractData } from "@/lib/api-client";
 import { createClient } from "@/lib/supabase/client";
 import type {
+  Achievement,
   Activity,
   Badge,
-  ContributionDay,
   DeveloperRating,
   DeveloperStats,
   LanguageStat,
   Repository,
 } from "@/types";
+
+export interface UserRatingSummary extends Partial<DeveloperRating> {
+  streak?: number;
+}
 
 export interface User {
   id: string;
@@ -27,13 +31,15 @@ export interface User {
   website?: string | null;
   githubUrl?: string | null;
   socialLinks?: Array<{ url: string }> | null;
-  rating?: any;
-  stats?: any;
-  badges?: any;
+  rating?: UserRatingSummary;
+  stats?: Partial<DeveloperStats>;
+  badges?: Badge[];
+  achievements?: Achievement[];
   repositories?: Repository[];
   activities?: Activity[];
   languages?: LanguageStat[];
-  [key: string]: any;
+  streak?: number;
+  longestStreak?: number;
 }
 
 const AUTH_TOKEN_EVENT = "devbattle-auth-token-changed";
@@ -158,7 +164,7 @@ export function useCurrentUser() {
         const response = await apiClient.get("/users/code-with-abhi-i5");
         const defaultUser = extractData<User>(response);
         if (defaultUser) return defaultUser;
-      } catch (e) {
+      } catch {
         // Ignore fallback error
       }
 

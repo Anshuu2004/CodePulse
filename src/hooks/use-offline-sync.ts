@@ -165,8 +165,19 @@ export function useOfflineSync(options: UseOfflineSyncOptions = {}): UseOfflineS
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    // Initial check
-    void refreshPendingCount();
+    // Initial async hydration from IndexedDB cache
+    let cancelled = false;
+    void offlineCache
+      .getPendingMutations()
+      .then((pending) => {
+        if (!cancelled) {
+          pendingCountRef.current = pending.length;
+          setPendingCount(pending.length);
+        }
+      })
+      .catch(() => {
+        // ignore
+      });
 
     // Safari & Mobile Chrome heartbeat fallback poll
     const heartbeat = setInterval(() => {
@@ -180,11 +191,12 @@ export function useOfflineSync(options: UseOfflineSyncOptions = {}): UseOfflineS
     }, heartbeatIntervalMs);
 
     return () => {
+      cancelled = true;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       clearInterval(heartbeat);
     };
-  }, [syncNow, heartbeatIntervalMs, refreshPendingCount]);
+  }, [syncNow, heartbeatIntervalMs]);
 
   // Queue an offline code submission
   const queueSubmission = useCallback(

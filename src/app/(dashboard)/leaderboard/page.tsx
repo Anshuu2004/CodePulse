@@ -26,7 +26,8 @@ import {
   UserCheck,
 } from "lucide-react";
 import { LeaderboardRowSkeleton, LeaderboardTableSkeleton } from "@/components/leaderboard/leaderboard-skeleton";
-import { LeaderboardPodium } from "@/components/leaderboard/leaderboard-podium";
+import { LeaderboardPodium, type PodiumUser } from "@/components/leaderboard/leaderboard-podium";
+import { DeveloperAvatar } from "@/components/leaderboard/developer-avatar";
 import { useFollowStatus } from "@/hooks/api/use-friends";
 import { BackToTop } from "@/components/ui/back-to-top";
 
@@ -38,6 +39,16 @@ const GithubIcon = ({ className }: { className?: string }) => (
 import { cn } from "@/lib/utils";
 
 type LeaderboardCategory = "global" | "india" | "friends";
+
+interface LeaderboardUser extends PodiumUser {
+  publicRepos?: number;
+  bio?: string;
+  company?: string;
+  location?: string;
+  totalStars?: number;
+  totalForks?: number;
+  primaryLanguage?: string;
+}
 
 function FollowButton({
   targetId,
@@ -129,7 +140,7 @@ function FollowButton({
 }
 const CATEGORY_META: Record<
   LeaderboardCategory,
-  { title: string; description: string; icon: any }
+  { title: string; description: string; icon: React.ComponentType<{ className?: string }> }
 > = {
   global: {
     title: "Global Developer Rankings",
@@ -154,7 +165,7 @@ export default function LeaderboardPage() {
   const [activeTab, setActiveTab] = useState<LeaderboardCategory>("global");
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [selectedUser, setSelectedUser] = useState<any | null>(null);
+  const [selectedUser, setSelectedUser] = useState<LeaderboardUser | null>(null);
   
   // Infinite Scroll Hook
   const { ref, inView } = useInView();
@@ -185,11 +196,11 @@ export default function LeaderboardPage() {
   }, [inView, hasNextPage, fetchNextPage]);
 
   // Flatten infinite pages
-  const users = data?.pages.flatMap(page => page.data) || [];
+  const users = (data?.pages.flatMap(page => page.data) || []) as LeaderboardUser[];
   
   // Decide what to display
-  const displayUsers = debouncedSearch && searchedUser 
-    ? [searchedUser] 
+  const displayUsers: LeaderboardUser[] = debouncedSearch && searchedUser 
+    ? [searchedUser as LeaderboardUser] 
     : debouncedSearch && !searchedUser && !isSearchLoading 
     ? [] 
     : users;
@@ -286,7 +297,7 @@ export default function LeaderboardPage() {
             )}
             <div className="space-y-3">
             <AnimatePresence mode="popLayout">
-              {displayUsers.map((user: any, index: number) => {
+              {displayUsers.map((user, index: number) => {
                 // If it's a search result, don't show rank (or calculate it). Otherwise, index + 1
                 const rank = searchQuery ? "-" : index + 1;
                 
@@ -316,10 +327,12 @@ export default function LeaderboardPage() {
                       </div>
 
                       {/* Avatar */}
-                      <img 
-                        src={user.avatarUrl || `https://github.com/${user.username}.png`} 
-                        alt={user.username}
-                        className="w-12 h-12 rounded-full object-cover border border-white/10 group-hover:border-primary/50 transition-colors"
+                      <DeveloperAvatar
+                        username={user.username}
+                        name={user.name}
+                        avatarUrl={user.avatarUrl}
+                        size={48}
+                        className="w-12 h-12 rounded-full border border-white/10 group-hover:border-primary/50 transition-colors shrink-0"
                       />
                       
                       {/* Name & Country */}
@@ -406,10 +419,12 @@ export default function LeaderboardPage() {
 
             <div className="h-32 bg-gradient-to-br from-primary/20 to-primary/5 relative">
               <div className="absolute -bottom-12 left-6">
-                <img 
-                  src={(selectedUser as any).avatarUrl || `https://github.com/${(selectedUser as any).username}.png`} 
-                  alt={(selectedUser as any).username}
-                  className="w-24 h-24 rounded-2xl border-4 border-[#09090b] bg-background object-cover"
+                <DeveloperAvatar
+                  username={selectedUser.username}
+                  name={selectedUser.name}
+                  avatarUrl={selectedUser.avatarUrl}
+                  size={96}
+                  className="w-24 h-24 rounded-2xl border-4 border-[#09090b] bg-background"
                 />
               </div>
             </div>
@@ -417,16 +432,16 @@ export default function LeaderboardPage() {
             <div className="pt-16 p-6">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-2xl font-bold">{(selectedUser as any).name || (selectedUser as any).username}</h2>
+                  <h2 className="text-2xl font-bold">{selectedUser.name || selectedUser.username}</h2>
                   <div className="flex items-center gap-2 mt-1">
                     <p className="text-muted-foreground flex items-center gap-1.5 text-sm">
-                      <GithubIcon className="w-4 h-4" /> @{(selectedUser as any).username}
+                      <GithubIcon className="w-4 h-4" /> @{selectedUser.username}
                     </p>
                     <a
-                      href={`https://github.com/${(selectedUser as any).username}`}
+                      href={`https://github.com/${selectedUser.username}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      aria-label={`Open GitHub profile for @${(selectedUser as any).username} in a new tab`}
+                      aria-label={`Open GitHub profile for @${selectedUser.username} in a new tab`}
                       className="text-muted-foreground/60 hover:text-white transition-colors"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -438,8 +453,8 @@ export default function LeaderboardPage() {
                 {/* Follow / Unfollow User Action Button */}
                 {(() => {
                   const currentUsername = (currentUser?.username || "code-with-abhi-i5").toLowerCase();
-                  const targetUsername = ((selectedUser as any)?.username || "").toLowerCase();
-                  const targetId = (selectedUser as any)?.id || (selectedUser as any)?.username;
+                  const targetUsername = (selectedUser.username || "").toLowerCase();
+                  const targetId = selectedUser.id || selectedUser.username;
                   const isCurrentUser = targetUsername === currentUsername;
 
                   if (isCurrentUser) return null;
@@ -448,37 +463,37 @@ export default function LeaderboardPage() {
                     <FollowButton
                       key={targetId}
                       targetId={targetId}
-                      targetUsername={(selectedUser as any)?.username}
-                      initialFollowers={(selectedUser as any)?.followers || 0}
+                      targetUsername={selectedUser.username}
+                      initialFollowers={selectedUser.followers || 0}
                     />
                   );
                 })()}
               </div>
 
-              {(selectedUser as any).bio && (
-                <p className="mt-4 text-sm leading-relaxed text-white/80">{(selectedUser as any).bio}</p>
+              {selectedUser.bio && (
+                <p className="mt-4 text-sm leading-relaxed text-white/80">{selectedUser.bio}</p>
               )}
 
               <div className="grid grid-cols-2 gap-4 mt-6">
                 <div className="glass-card p-4 rounded-xl border border-white/5">
                   <div className="text-xs text-muted-foreground mb-1">Company</div>
-                  <div className="font-medium truncate">{(selectedUser as any).company || 'Independent'}</div>
+                  <div className="font-medium truncate">{selectedUser.company || 'Independent'}</div>
                 </div>
                 <div className="glass-card p-4 rounded-xl border border-white/5">
                   <div className="text-xs text-muted-foreground mb-1">Location</div>
-                  <div className="font-medium truncate">{(selectedUser as any).location || 'World'}</div>
+                  <div className="font-medium truncate">{selectedUser.location || 'World'}</div>
                 </div>
               </div>
 
               <div className="flex gap-4 mt-6 pt-6 border-t border-white/5">
                 <div className="flex items-center gap-2">
                   <Star className="w-4 h-4 text-yellow-500" />
-                  <span className="font-bold">{(selectedUser as any).totalStars?.toLocaleString()}</span>
+                  <span className="font-bold">{selectedUser.totalStars?.toLocaleString()}</span>
                   <span className="text-xs text-muted-foreground uppercase tracking-wider">Stars</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <GitFork className="w-4 h-4 text-emerald-500" />
-                  <span className="font-bold">{(selectedUser as any).totalForks?.toLocaleString()}</span>
+                  <span className="font-bold">{selectedUser.totalForks?.toLocaleString()}</span>
                   <span className="text-xs text-muted-foreground uppercase tracking-wider">Forks</span>
                 </div>
               </div>
@@ -486,7 +501,7 @@ export default function LeaderboardPage() {
               {/* Quick Action Triggers: Challenge & Compare */}
               {(() => {
                 const currentUsername = (currentUser?.username || "code-with-abhi-i5").toLowerCase();
-                const targetUsername = ((selectedUser as any)?.username || "").toLowerCase();
+                const targetUsername = (selectedUser.username || "").toLowerCase();
                 const isCurrentUser = targetUsername === currentUsername;
 
                 if (isCurrentUser) {
@@ -503,7 +518,7 @@ export default function LeaderboardPage() {
                       type="button"
                       id="challenge-developer-btn"
                       onClick={() => {
-                        const target = (selectedUser as any).username;
+                        const target = selectedUser.username;
                         setSelectedUser(null);
                         router.push(`/battles?p2=${encodeURIComponent(target)}`);
                       }}
@@ -517,7 +532,7 @@ export default function LeaderboardPage() {
                       type="button"
                       id="compare-developer-btn"
                       onClick={() => {
-                        const target = (selectedUser as any).username;
+                        const target = selectedUser.username;
                         const me = currentUser?.username || "code-with-abhi-i5";
                         setSelectedUser(null);
                         router.push(
@@ -535,10 +550,10 @@ export default function LeaderboardPage() {
 
               <div className="mt-4 flex justify-end">
                 <a 
-                  href={`https://github.com/${(selectedUser as any).username}`}
+                  href={`https://github.com/${selectedUser.username}`}
                   target="_blank"
                   rel="noreferrer"
-                  aria-label={`View GitHub profile for ${(selectedUser as any).username} in a new tab`}
+                  aria-label={`View GitHub profile for ${selectedUser.username} in a new tab`}
                   className="px-4 py-2 bg-white/10 text-white hover:bg-white/15 font-medium rounded-lg transition-colors text-xs flex items-center gap-2 focus:outline-none focus:ring-2 focus:ring-white/50"
                 >
                   <GithubIcon className="w-3.5 h-3.5" />

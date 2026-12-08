@@ -18,6 +18,58 @@ export interface VaultConfig {
   localEncryptionKey: string; // AES-256 key for fallback encrypted secrets
 }
 
+export function resolveLocalEncryptionKey(
+  rawKey: string | undefined = process.env.VAULT_LOCAL_ENCRYPTION_KEY,
+): string {
+  if (!rawKey) {
+    throw new Error(
+      'VAULT_LOCAL_ENCRYPTION_KEY must be configured; fallback encryption keys are disabled.',
+    );
+  }
+
+  if (Buffer.byteLength(rawKey, 'utf8') !== 32) {
+    throw new Error(
+      'VAULT_LOCAL_ENCRYPTION_KEY must be exactly 32 bytes for AES-256 encryption.',
+    );
+  }
+
+  return rawKey;
+}
+
+export function createVaultConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): VaultConfig {
+  return {
+    enabled: env.VAULT_ENABLED === 'true',
+    endpoint: env.VAULT_ADDR || 'http://127.0.0.1:8200',
+    roleId: env.VAULT_ROLE_ID,
+    secretId: env.VAULT_SECRET_ID,
+    token: env.VAULT_TOKEN,
+    databaseEnginePath: env.VAULT_DB_ENGINE_PATH || 'database',
+    databaseRole: env.VAULT_DB_ROLE || 'codepulse-app',
+    redisEnginePath: env.VAULT_REDIS_ENGINE_PATH || 'redis',
+    redisRole: env.VAULT_REDIS_ROLE || 'codepulse-redis',
+    jwtSecretPath: env.VAULT_JWT_SECRET_PATH || 'secret/data/codepulse/jwt',
+    jwtRotationIntervalMs:
+      Number(env.VAULT_JWT_ROTATION_INTERVAL_MS) ||
+      24 * 60 * 60 * 1000, // 24 hours (fits in 32-bit signed int to prevent Node.js 1ms overflow)
+    dualKeyWindowMs:
+      Number(env.VAULT_DUAL_KEY_WINDOW_MS) || 24 * 60 * 60 * 1000, // 24 hours overlap
+    leaseRenewalThresholdRatio:
+      Number(env.VAULT_LEASE_RENEWAL_RATIO) || 0.85,
+    spikeAnomalyThresholdPerMin:
+      Number(env.VAULT_ANOMALY_THRESHOLD_PER_MIN) || 60,
+    thirdPartySecretPath:
+      env.VAULT_THIRD_PARTY_PATH || 'secret/data/codepulse/third-party',
+    thirdPartyRotationIntervalMs:
+      Number(env.VAULT_THIRD_PARTY_ROTATION_MS) ||
+      24 * 60 * 60 * 1000, // 24 hours (fits in 32-bit signed int to prevent Node.js 1ms overflow)
+    localEncryptionKey: resolveLocalEncryptionKey(
+      env.VAULT_LOCAL_ENCRYPTION_KEY,
+    ),
+  };
+}
+
 export const defaultVaultConfig: VaultConfig = {
   enabled: process.env.VAULT_ENABLED === 'true',
   endpoint: process.env.VAULT_ADDR || 'http://127.0.0.1:8200',
@@ -44,7 +96,7 @@ export const defaultVaultConfig: VaultConfig = {
   thirdPartyRotationIntervalMs:
     Number(process.env.VAULT_THIRD_PARTY_ROTATION_MS) ||
     24 * 60 * 60 * 1000, // 24 hours (fits in 32-bit signed int to prevent Node.js 1ms overflow)
-  localEncryptionKey:
-    process.env.VAULT_LOCAL_ENCRYPTION_KEY ||
-    'codepulse-vault-fallback-aes-256-key-32b',
+  get localEncryptionKey(): string {
+    return resolveLocalEncryptionKey(process.env.VAULT_LOCAL_ENCRYPTION_KEY);
+  },
 };

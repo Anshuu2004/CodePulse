@@ -1,28 +1,12 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { ChallengeGeneratorService } from './challenge-generator.service';
 
-class ChallengeGeneratorService {
-  synthesizeChallenge(topic, difficulty) {
-    return {
-      title: `Optimized ${topic} Arena`,
-      difficulty,
-      testCases: [
-        { input: '[1, 2, 3]', output: '6' },
-        { input: '[]', output: '0' },
-        { input: '[-5, 5]', output: '0' }
-      ]
-    };
-  }
+describe('ChallengeGeneratorService (#7553)', () => {
+  it('synthesizes challenges and validates generated edge-case test suites', () => {
+    const generator = new ChallengeGeneratorService();
+    const challenge = generator.synthesizeChallenge('Dynamic Programming', 'HARD');
 
-  validateGeneratedTests(challenge) {
-    return challenge.testCases.length >= 3 && challenge.testCases.some(tc => tc.input === '[]');
-  }
-}
-
-test('ChallengeGeneratorService: synthesizes algorithmic battle challenges with edge assertions', () => {
-  const generator = new ChallengeGeneratorService();
-  const challenge = generator.synthesizeChallenge('Dynamic Programming', 'HARD');
-
-  assert.equal(challenge.difficulty, 'HARD');
-  assert.equal(generator.validateGeneratedTests(challenge), true);
+    expect(challenge.title).toContain('Dynamic Programming');
+    expect(challenge.difficulty).toBe('HARD');
+    expect(generator.validateGeneratedTests(challenge)).toBe(true);
+  });
 });

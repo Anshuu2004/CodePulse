@@ -2,6 +2,7 @@ import React from 'react';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { ReplayPlayer, BattleReplaySession } from './replay-player';
+import { apiClient } from '@/lib/api-client';
 
 const mockSession: BattleReplaySession = {
   metadata: {
@@ -222,6 +223,25 @@ describe('ReplayPlayer Component', () => {
       rafSpy.mockRestore();
       cancelSpy.mockRestore();
       nowSpy.mockRestore();
+    }
+  });
+
+  it('fetches battle replay via apiClient targeting backend endpoint instead of relative origin fetch', async () => {
+    const getSpy = vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+      data: { data: mockSession },
+    } as never);
+
+    try {
+      render(<ReplayPlayer battleId="test-battle-42" />);
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(getSpy).toHaveBeenCalledWith('/battles/test-battle-42/replay');
+      expect(screen.getByText(/Match Replay: Alice_Coder vs Bob_Hacker/)).toBeInTheDocument();
+    } finally {
+      getSpy.mockRestore();
     }
   });
 });

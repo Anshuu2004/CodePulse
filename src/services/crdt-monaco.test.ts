@@ -1,20 +1,33 @@
 import { describe, it, expect, vi } from 'vitest';
-import { YjsMonacoBinding, MonacoEditorModelStub } from '../components/editor/yjs-monaco-binding';
+import {
+  YjsMonacoBinding,
+  type MonacoContentChangeEvent,
+  type MonacoEditorModelStub,
+} from '../components/editor/yjs-monaco-binding';
 
 describe('YjsMonacoBinding', () => {
-  const createMockEditor = (initialValue = ''): MonacoEditorModelStub & { listeners: Array<(e: any) => void> } => {
+  const createMockEditor = (
+    initialValue = '',
+  ): MonacoEditorModelStub & {
+    listeners: Array<(e: MonacoContentChangeEvent) => void>;
+    disposeSpy: ReturnType<typeof vi.fn>;
+  } => {
     let content = initialValue;
-    const listeners: Array<(e: any) => void> = [];
+    const listeners: Array<(e: MonacoContentChangeEvent) => void> = [];
+    const disposeSpy = vi.fn(() => {
+      listeners.length = 0;
+    });
 
     return {
       listeners,
+      disposeSpy,
       getValue: () => content,
       setValue: (val: string) => {
         content = val;
       },
-      onDidChangeContent: (cb: (e: any) => void) => {
+      onDidChangeContent: (cb: (e: MonacoContentChangeEvent) => void) => {
         listeners.push(cb);
-        return { dispose: () => {} };
+        return { dispose: disposeSpy };
       },
       applyEdits: () => {},
     };
@@ -83,6 +96,31 @@ describe('YjsMonacoBinding', () => {
 
     binding.removeRemoteCursor(99);
     expect(binding.getCollaborators().length).toBe(0);
+  });
+
+  it('disposes content listeners and clears collaborators on destroy()', () => {
+    const editor = createMockEditor('hello');
+    const updateSpy = vi.fn();
+    const binding = new YjsMonacoBinding({
+      docId: 'doc_monaco_4',
+      clientId: 4,
+      username: 'dev_frank',
+      editor,
+      onUpdate: updateSpy,
+    });
+
+    binding.updateRemoteCursor({
+      clientId: 5,
+      username: 'peer',
+      color: '#10b981',
+    });
+
+    expect(editor.listeners).toHaveLength(1);
+    binding.destroy();
+
+    expect(editor.disposeSpy).toHaveBeenCalledTimes(1);
+    expect(editor.listeners).toHaveLength(0);
+    expect(binding.getCollaborators()).toHaveLength(0);
   });
 });
 

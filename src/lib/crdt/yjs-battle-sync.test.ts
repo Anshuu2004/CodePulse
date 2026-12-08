@@ -90,4 +90,27 @@ describe('YjsBattleSyncDocument (Vector Clocks & CRDT Collaborative Multi-Cursor
     expect(missing.length).toBe(6);
     expect(missing.map((c) => c.char).join('')).toBe(' world');
   });
+
+  it('converges deterministically across reverse delivery order and 3 concurrent writers', () => {
+    const doc1 = new YjsBattleSyncDocument('c1', 'fn() {}');
+    const doc2 = new YjsBattleSyncDocument('c2', 'fn() {}');
+    const doc3 = new YjsBattleSyncDocument('c3', 'fn() {}');
+
+    const b1 = doc1.localInsert(3, 'a');
+    const b2 = doc2.localInsert(3, 'b');
+    const b3 = doc3.localInsert(3, 'c');
+
+    doc1.applyRemoteUpdate(b2);
+    doc1.applyRemoteUpdate(b3);
+
+    doc2.applyRemoteUpdate(b3);
+    doc2.applyRemoteUpdate(b1);
+
+    doc3.applyRemoteUpdate(b1);
+    doc3.applyRemoteUpdate(b2);
+
+    expect(doc1.getText()).toBe(doc2.getText());
+    expect(doc2.getText()).toBe(doc3.getText());
+    expect(doc1.getText()).toBe('fn(cba) {}');
+  });
 });

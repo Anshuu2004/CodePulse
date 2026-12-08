@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import SettingsPage from "./page";
 
 // Mock next-themes
@@ -28,7 +29,9 @@ vi.mock("@/hooks/api/use-auth", () => ({
 
 // Mock useUpdateProfile hook
 vi.mock("@/hooks/api/use-settings", async () => {
-  const actual = await vi.importActual<any>("@/hooks/api/use-settings");
+  const actual = await vi.importActual<typeof import("@/hooks/api/use-settings")>(
+    "@/hooks/api/use-settings",
+  );
   return {
     ...actual,
     useUpdateProfile: () => ({
@@ -38,9 +41,20 @@ vi.mock("@/hooks/api/use-settings", async () => {
   };
 });
 
+function renderWithQueryClient(ui: React.ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+    },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
+  );
+}
+
 describe("SettingsPage - 19 Database Preferences Tab", () => {
   it("renders 19 DB Preferences tab and displays all preferences", () => {
-    render(<SettingsPage />);
+    renderWithQueryClient(<SettingsPage />);
 
     // Click on 19 DB Preferences tab
     const prefTab = screen.getByRole("tab", { name: /19 DB Preferences/i });

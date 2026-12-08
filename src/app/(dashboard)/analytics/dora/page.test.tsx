@@ -1,21 +1,72 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import DoraMetricsDashboardPage from "./page";
+import { apiClient } from "@/lib/api-client";
 
-describe("DoraMetricsDashboardPage (30D/90D/1Y Historical Comparison & Tier Classification)", () => {
-  it("renders all 4 DORA metrics, performance tier badge, and switches historical windows", () => {
+vi.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: vi.fn(),
+  },
+  extractData: <T,>(res: { data?: T } | T): T =>
+    res && typeof res === "object" && "data" in res && res.data !== undefined
+      ? res.data
+      : (res as T),
+}));
+
+describe("DoraMetricsDashboardPage (#7428)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("loads live PR & deployment telemetry and re-fetches on time window switch", async () => {
+    vi.mocked(apiClient.get)
+      .mockResolvedValueOnce({
+        data: {
+          sampledPRs: 60,
+          medianTimeToMergeMs: 4 * 3600000,
+          medianTimeToFirstReviewMs: 0.5 * 3600000,
+          reviewedPRPercentage: 96,
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          tier: "High",
+          deploymentFrequencyPerDay: 0.75,
+          leadTimeHours: 12.5,
+          mttrHours: 1.1,
+          changeFailureRatePercent: 6.4,
+          trendBars: [{ period: "M1", df: 0.75, leadHours: 12.5 }],
+          tips: ["Use smaller stacked diffs."],
+        },
+      });
+
     render(<DoraMetricsDashboardPage />);
 
-    expect(screen.getByTestId("dora-tier-badge").textContent).toContain("Elite Performer");
-    expect(screen.getByTestId("dora-df-value").textContent).toContain("2.40 / day");
-    expect(screen.getByTestId("dora-ltfc-value").textContent).toContain("6.2 hrs");
-    expect(screen.getByTestId("dora-mttr-value").textContent).toContain("0.45 hrs");
-    expect(screen.getByTestId("dora-cfr-value").textContent).toContain("4.2%");
+    await waitFor(() => {
+      expect(screen.getByTestId("dora-df-value")).toHaveTextContent("2.00 / day");
+    });
+    expect(screen.getByTestId("dora-ltfc-value")).toHaveTextContent("4.0 hrs");
+    expect(screen.getByTestId("dora-tier-badge")).toHaveTextContent("Elite Performer");
+    expect(apiClient.get).toHaveBeenCalledWith("/analytics/pr-velocity?window=30d");
 
-    // Switch to 90D window -> updates tier & metrics
     fireEvent.click(screen.getByRole("button", { name: "90d" }));
-    expect(screen.getByTestId("dora-tier-badge").textContent).toContain("High Performer");
-    expect(screen.getByTestId("dora-df-value").textContent).toContain("1.50 / day");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("dora-df-value")).toHaveTextContent("0.75 / day");
+    });
+    expect(screen.getByTestId("dora-ltfc-value")).toHaveTextContent("12.5 hrs");
+    expect(screen.getByText("Use smaller stacked diffs.")).toBeInTheDocument();
+    expect(apiClient.get).toHaveBeenCalledWith("/analytics/pr-velocity?window=90d");
+  });
+
+  it("shows error state with retry when backend telemetry fetch fails", async () => {
+    vi.mocked(apiClient.get).mockRejectedValueOnce(new Error("Telemetry down"));
+
+    render(<DoraMetricsDashboardPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("dora-error")).toHaveTextContent("Telemetry down");
+    });
   });
 });

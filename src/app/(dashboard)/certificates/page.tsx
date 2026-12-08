@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { Award, Download, CheckCircle2, ShieldCheck, QrCode, ExternalLink } from 'lucide-react';
 
 export default function CertificatesPage() {
@@ -14,6 +15,37 @@ export default function CertificatesPage() {
     sha256Fingerprint: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
     issuer: 'Nexus Spring of Code (NSoC) & CodePulse',
   });
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const verifyPath = `/verify/${selectedCert.id}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const verifyUrl = origin ? `${origin}${verifyPath}` : verifyPath;
+
+    QRCode.toDataURL(verifyUrl, {
+      width: 128,
+      margin: 1,
+      color: {
+        dark: '#0f172a',
+        light: '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) {
+          setQrDataUrl(url);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQrDataUrl(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [verifyPath]);
 
   return (
     <div className="container mx-auto py-10 px-4 max-w-4xl space-y-8">
@@ -75,10 +107,22 @@ export default function CertificatesPage() {
             </div>
 
             <div className="text-center">
-              <div className="inline-block p-2 rounded-xl bg-background/80 border border-border shadow-sm">
-                <QrCode className="h-12 w-12 text-primary mx-auto" />
+              <a
+                href={verifyPath}
+                aria-label={`Verify certificate ${selectedCert.id}`}
+                className="inline-block p-2 rounded-xl bg-background/80 border border-border shadow-sm hover:border-primary/50 transition"
+              >
+                {qrDataUrl ? (
+                  <img
+                    src={qrDataUrl}
+                    alt={`QR code linking to ${verifyPath}`}
+                    className="h-14 w-14 mx-auto rounded"
+                  />
+                ) : (
+                  <QrCode className="h-12 w-12 text-primary mx-auto" />
+                )}
                 <div className="text-[9px] font-mono text-muted-foreground mt-1">Scan to Verify</div>
-              </div>
+              </a>
             </div>
 
             <div className="text-right">

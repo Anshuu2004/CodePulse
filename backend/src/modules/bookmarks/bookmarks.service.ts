@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface BookmarkPayload {
@@ -11,69 +16,110 @@ export interface BookmarkPayload {
   notes?: string;
 }
 
+export interface BookmarkRecord extends BookmarkPayload {
+  id: string;
+  tags: string[];
+  createdAt: Date;
+}
+
+function isSafeHttpOrRelativeUrl(url?: string): boolean {
+  if (!url) return true;
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 @Injectable()
 export class BookmarksService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // In-memory collection fallback if DB table not yet migrated
-  private static bookmarks: Array<BookmarkPayload & { id: string; createdAt: Date }> = [
-    {
-      id: 'bm_1',
-      userId: 'user_default',
-      targetType: 'DEVELOPER',
-      targetId: 'alexmercer',
-      title: 'Alex Mercer',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=80&h=80&fit=crop',
-      tags: ['mentor', 'typescript', 'rust'],
-      notes: 'Strong distributed systems engineer. Reached out for code review.',
-      createdAt: new Date(),
-    },
-    {
-      id: 'bm_2',
-      userId: 'user_default',
-      targetType: 'REPOSITORY',
-      targetId: 'codepulse/core',
-      title: 'CodePulse Core Engine',
-      avatarUrl: 'https://github.com/github.png',
-      tags: ['inspiration', 'architecture'],
-      notes: 'Clean NestJS module layout with Prisma integration.',
-      createdAt: new Date(),
-    },
-  ];
+  private static bookmarks: BookmarkRecord[] = [];
 
-  async getBookmarks(userId: string, tag?: string) {
-    let results = BookmarksService.bookmarks.filter(b => b.userId === userId || userId === 'user_default');
-    if (tag) {
-      results = results.filter(b => b.tags?.includes(tag));
-    }
-    return results;
+  static resetForTests(): void {
+    BookmarksService.bookmarks = [];
   }
 
-  async createBookmark(data: BookmarkPayload) {
-    const existing = BookmarksService.bookmarks.find(
-      b => b.userId === data.userId && b.targetType === data.targetType && b.targetId === data.targetId
+  async getBookmarks(userId: string, tag?: string): Promise<BookmarkRecord[]> {
+    const cleanUserId = userId?.trim() || 'user_default';
+    let results = BookmarksService.bookmarks.filter((b) => b.userId === cleanUserId);
+    if (tag?.trim()) {
+      const targetTag = tag.trim().toLowerCase();
+      results = results.filter((b) =>
+        b.tags.some((t) => t.toLowerCase() === targetTag),
+      );
+    }
+    return [...results].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     );
-    if (existing) throw new ConflictException('Already bookmarked');
+  }
 
-    const newBookmark = {
-      ...data,
-      id: `bm_${Date.now()}`,
+  async createBookmark(data: BookmarkPayload): Promise<BookmarkRecord> {
+    const userId = data.userId?.trim() || 'user_default';
+    const targetId = data.targetId?.trim();
+    const title = data.title?.trim();
+
+    if (data.targetType !== 'DEVELOPER' && data.targetType !== 'REPOSITORY') {
+      throw new BadRequestException('targetType must be DEVELOPER or REPOSITORY');
+    }
+    if (!targetId) {
+      throw new BadRequestException('targetId is required');
+    }
+    if (!title) {
+      throw new BadRequestException('title is required');
+    }
+    if (!isSafeHttpOrRelativeUrl(data.avatarUrl)) {
+      throw new BadRequestException('avatarUrl must be an HTTPS or relative path');
+    }
+
+    const existing = BookmarksService.bookmarks.find(
+      (b) =>
+        b.userId === userId &&
+        b.targetType === data.targetType &&
+        b.targetId.toLowerCase() === targetId.toLowerCase(),
+    );
+    if (existing) {
+      throw new ConflictException('Already bookmarked');
+    }
+
+    const cleanTags = Array.isArray(data.tags)
+      ? Array.from(new Set(data.tags.map((t) => String(t).trim()).filter(Boolean)))
+      : [];
+
+    const newBookmark: BookmarkRecord = {
+      userId,
+      targetType: data.targetType,
+      targetId,
+      title,
+      avatarUrl: data.avatarUrl?.trim() || undefined,
+      tags: cleanTags,
+      notes: data.notes?.trim() || undefined,
+      id: `bm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       createdAt: new Date(),
     };
-    BookmarksService.bookmarks.push(newBookmark);
+    BookmarksService.bookmarks.unshift(newBookmark);
     return newBookmark;
   }
 
-  async updateNotes(id: string, notes: string) {
-    const item = BookmarksService.bookmarks.find(b => b.id === id);
-    if (!item) throw new NotFoundException('Bookmark not found');
-    item.notes = notes;
+  async updateNotes(id: string, notes: string): Promise<BookmarkRecord> {
+    const item = BookmarksService.bookmarks.find((b) => b.id === id);
+    if (!item) {
+      throw new NotFoundException('Bookmark not found');
+    }
+    item.notes = notes?.trim() ?? '';
     return item;
   }
 
-  async deleteBookmark(id: string) {
-    const index = BookmarksService.bookmarks.findIndex(b => b.id === id);
-    if (index === -1) throw new NotFoundException('Bookmark not found');
+  async deleteBookmark(id: string): Promise<{ success: true }> {
+    const index = BookmarksService.bookmarks.findIndex((b) => b.id === id);
+    if (index === -1) {
+      throw new NotFoundException('Bookmark not found');
+    }
     BookmarksService.bookmarks.splice(index, 1);
     return { success: true };
   }

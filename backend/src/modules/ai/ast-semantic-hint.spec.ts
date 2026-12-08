@@ -1,26 +1,19 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { AstSemanticHintService } from './ast-semantic-hint.service';
 
-class AstSemanticHintService {
-  generateHintTree(code, failureDetails) {
-    const hints = [
-      { level: 1, category: 'ALGORITHM', guidance: 'Consider boundary condition.' }
-    ];
-    if (!code.includes('return') || failureDetails.actual === 'undefined') {
-      hints.push({ level: 2, category: 'SYNTAX', guidance: 'Ensure explicit return.' });
-    }
-    hints.push({ level: 3, category: 'EDGE_CASE', guidance: 'Check loop invariant.' });
-    return hints;
-  }
-}
+describe('AstSemanticHintService (#7553)', () => {
+  it('generates progressive semantic hint trees based on code and failure details', () => {
+    const service = new AstSemanticHintService();
 
-test('AstSemanticHintService: generates 3-tier progressive hints without leaking direct code', () => {
-  const service = new AstSemanticHintService();
-  const hints = service.generateHintTree('function solve() {}', { expected: '42', actual: 'undefined' });
+    const hintsMissingReturn = service.generateHintTree('function f(x) { const y = x; }', {
+      expected: '42',
+      actual: 'undefined',
+    });
+    expect(hintsMissingReturn.map((h) => h.level)).toEqual([1, 2, 3]);
 
-  assert.equal(hints.length, 3);
-  assert.equal(hints[0].level, 1);
-  assert.equal(hints[1].level, 2);
-  assert.equal(hints[2].level, 3);
-  assert.ok(!hints.some(h => h.guidance.includes('return 42;')));
+    const hintsWithReturn = service.generateHintTree('function f(x) { return x; }', {
+      expected: '42',
+      actual: '41',
+    });
+    expect(hintsWithReturn.map((h) => h.level)).toEqual([1, 3]);
+  });
 });

@@ -33,7 +33,7 @@ function SheetOverlay({ className, ...props }: SheetOverlayProps) {
     <SheetPrimitive.Backdrop
       data-slot="sheet-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/60 backdrop-blur-xs transition-opacity duration-300 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-black/80",
+        "fixed inset-0 z-[60] bg-black/60 backdrop-blur-md transition-opacity duration-300 ease-in-out data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-black/80",
         className
       )}
       {...props}
@@ -42,7 +42,7 @@ function SheetOverlay({ className, ...props }: SheetOverlayProps) {
 }
 
 const sheetVariants = cva(
-  "fixed z-50 flex flex-col gap-4 bg-background text-foreground shadow-2xl transition ease-in-out duration-300 outline-none data-ending-style:opacity-0 data-starting-style:opacity-0 focus-visible:outline-none dark:bg-card dark:text-card-foreground",
+  "fixed z-[70] flex flex-col gap-4 bg-background text-foreground shadow-2xl transition ease-in-out duration-300 outline-none data-ending-style:opacity-0 data-starting-style:opacity-0 focus-visible:outline-none dark:bg-card dark:text-card-foreground",
   {
     variants: {
       side: {

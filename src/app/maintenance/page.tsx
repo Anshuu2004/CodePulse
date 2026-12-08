@@ -4,26 +4,24 @@ import { motion } from "motion/react";
 import { Wrench, Clock, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 
+function calculateTimeLeft(targetTime: number) {
+  const difference = targetTime - Date.now();
+  if (difference <= 0) {
+    return { hours: 0, minutes: 0, seconds: 0 };
+  }
+  const hours = Math.floor(difference / (1000 * 60 * 60));
+  const minutes = Math.floor((difference % (1000 * 60 * 60)) / (1000 * 60));
+  const seconds = Math.floor((difference % (1000 * 60)) / 1000);
+  return { hours, minutes, seconds };
+}
+
 export default function MaintenancePage() {
   const [targetTime] = useState(() => Date.now() + (2 * 60 + 30) * 60 * 1000);
-  const [timeLeft, setTimeLeft] = useState({ hours: 2, minutes: 30, seconds: 0 });
+  const [timeLeft, setTimeLeft] = useState(() => calculateTimeLeft(targetTime));
 
   useEffect(() => {
-    const calculateTimeLeft = () => {
-      const difference = targetTime - Date.now();
-      if (difference <= 0) {
-        return { hours: 0, minutes: 0, seconds: 0 };
-      }
-      const hours = Math.floor(difference / (1000 * 60 * 60));
-      const minutes = Math.floor((difference % (1000 * 60 * 60)) / (1000 * 60));
-      const seconds = Math.floor((difference % (1000 * 60)) / 1000);
-      return { hours, minutes, seconds };
-    };
-
-    setTimeLeft(calculateTimeLeft());
-
     const timer = setInterval(() => {
-      setTimeLeft(calculateTimeLeft());
+      setTimeLeft(calculateTimeLeft(targetTime));
     }, 1000);
 
     return () => clearInterval(timer);

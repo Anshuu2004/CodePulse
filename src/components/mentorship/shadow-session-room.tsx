@@ -152,7 +152,7 @@ export const ShadowSessionRoom: React.FC<ShadowSessionRoomProps> = ({
               </div>
               <div className="flex items-center gap-3 py-0.5">
                 <span className="text-white/30 w-6 text-right">41</span>
-                <span className="text-white/50 pl-4">// Mentor cursor highlighted</span>
+                <span className="text-white/50 pl-4">{"// Mentor cursor highlighted"}</span>
               </div>
               <div className="flex items-center gap-3 py-0.5 bg-primary/10 rounded px-1 -mx-1 border-l-2 border-primary">
                 <span className="text-white/30 w-6 text-right font-bold text-primary">42</span>

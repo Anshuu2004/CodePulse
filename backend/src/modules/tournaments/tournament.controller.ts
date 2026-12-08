@@ -6,8 +6,11 @@ import {
   Param,
   HttpCode,
   HttpStatus,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../../common/guards/roles.guard';
 import { TournamentService } from './tournament.service';
 import {
   CreateTournamentRequestDto,
@@ -16,11 +19,13 @@ import {
 } from './dto/tournament.dto';
 
 @ApiTags('tournaments')
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('tournaments')
 export class TournamentController {
   constructor(private readonly tournamentService: TournamentService) {}
 
   @Post()
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Create a new Single or Double Elimination tournament with Elo-based seeding',
@@ -55,6 +60,7 @@ export class TournamentController {
   }
 
   @Post(':id/matches/:matchId/advance')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Advance tournament match outcome, route winner to next Winners round, and route loser to Losers bracket',
@@ -71,6 +77,7 @@ export class TournamentController {
   }
 
   @Post(':id/matches/:matchId/result')
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.MODERATOR)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Alias endpoint to report match result and advance brackets',

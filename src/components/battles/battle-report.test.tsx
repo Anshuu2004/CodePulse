@@ -70,4 +70,39 @@ describe('BattleReport Component Flow', () => {
     expect(screen.getByText('Post-Mortem Code Diff & Solution Breakdown')).toBeInTheDocument();
     expect(screen.getByTestId('view-mode-side-by-side')).toBeInTheDocument();
   });
+
+  it('toggles local mute state cleanly and syncs when initial isMuted prop changes', () => {
+    const { rerender } = render(
+      <BattleReport
+        player1={mockPlayer1}
+        player2={mockPlayer2}
+        battleType="speed"
+        onRematch={onRematchMock}
+        isMuted={false}
+      />
+    );
+
+    const muteBtn = screen.getByRole('button', { name: 'Mute sound effects' });
+    expect(muteBtn).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(muteBtn);
+    expect(screen.getByRole('button', { name: 'Unmute sound effects' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    rerender(
+      <BattleReport
+        player1={mockPlayer1}
+        player2={mockPlayer2}
+        battleType="speed"
+        onRematch={onRematchMock}
+        isMuted={true}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Unmute sound effects' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
 });

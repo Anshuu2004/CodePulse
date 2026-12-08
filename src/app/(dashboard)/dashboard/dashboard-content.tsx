@@ -18,6 +18,13 @@ import { useSyncGitHub } from "@/hooks/api/use-sync";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { AlertCircle, GitCommit, GitPullRequest, Flame, Star, Loader2, Trophy, Swords, RefreshCw, ClipboardList, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type {
+  Achievement,
+  Challenge,
+  Developer,
+  DeveloperRating,
+  LeaderboardEntry,
+} from "@/types";
 
 const iconMap: Record<string, LucideIcon> = {
   GitCommit,
@@ -97,25 +104,38 @@ export function DashboardContent() {
     );
   }
 
-  const achievements = (currentUser as any).achievements || [];
-  const activeChallenges = (challengesData || []).filter((c: any) => !c.isCompleted).slice(0, 4);
-  const rating = (currentUser as any).rating || { overall: 0, level: 1, xp: 0, xpToNextLevel: 100, rank: 0, tier: "BRONZE", totalDevelopers: 0, growthScore: 0 };
-  
-  const leaderboardEntries = (leaderboardDevs || []).map((dev: any, index: number) => ({
-    developer: dev,
-    rank: index + 1,
-    score: dev.rating?.overall || 0,
-    trend: 'up',
-    trendValue: 1,
-    previousRank: index + 1,
-    change: 0
-  }));
+  const achievements: Achievement[] = currentUser.achievements || [];
+  const activeChallenges: Challenge[] = (challengesData || [])
+    .filter((c: Challenge) => !c.isCompleted)
+    .slice(0, 4);
+  const rating: DeveloperRating = {
+    overall: currentUser.rating?.overall ?? 0,
+    level: currentUser.rating?.level ?? 1,
+    xp: currentUser.rating?.xp ?? 0,
+    xpToNextLevel: currentUser.rating?.xpToNextLevel ?? 100,
+    rank: currentUser.rating?.rank ?? 0,
+    totalDevelopers: currentUser.rating?.totalDevelopers ?? 0,
+    tier: (currentUser.rating?.tier as DeveloperRating["tier"]) || "Bronze",
+    growthScore: currentUser.rating?.growthScore ?? 0,
+  };
+
+  const leaderboardEntries: LeaderboardEntry[] = (leaderboardDevs as Developer[]).map(
+    (dev: Developer, index: number) => ({
+      developer: dev,
+      rank: index + 1,
+      score: dev.rating?.overall || 0,
+      trend: "up" as const,
+      trendValue: 1,
+      previousRank: index + 1,
+      change: 0,
+    }),
+  );
 
   const statsData = [
-    { title: "Total Commits", value: (currentUser as any).stats?.totalCommits || 0, icon: "GitCommit", color: "text-purple-400", bg: "bg-purple-500/10" },
-    { title: "Pull Requests", value: (currentUser as any).stats?.totalPRs || 0, icon: "GitPullRequest", color: "text-blue-400", bg: "bg-blue-500/10" },
-    { title: "Total Stars", value: (currentUser as any).stats?.totalStars || 0, icon: "Star", color: "text-emerald-400", bg: "bg-emerald-500/10" },
-    { title: "Current Streak", value: (currentUser as any).stats?.streak || 0, icon: "Flame", color: "text-orange-400", bg: "bg-orange-500/10", suffix: "days" },
+    { title: "Total Commits", value: currentUser.stats?.totalCommits || 0, icon: "GitCommit", color: "text-purple-400", bg: "bg-purple-500/10" },
+    { title: "Pull Requests", value: currentUser.stats?.totalPRs || 0, icon: "GitPullRequest", color: "text-blue-400", bg: "bg-blue-500/10" },
+    { title: "Total Stars", value: currentUser.stats?.totalStars || 0, icon: "Star", color: "text-emerald-400", bg: "bg-emerald-500/10" },
+    { title: "Current Streak", value: currentUser.stats?.streak || 0, icon: "Flame", color: "text-orange-400", bg: "bg-orange-500/10", suffix: "days" },
   ];
 
   return (
@@ -267,7 +287,7 @@ export function DashboardContent() {
           <div className="relative z-10">
             {activeChallenges.length > 0 ? (
               <div className="space-y-3">
-                {activeChallenges.map((challenge: any) => (
+                {activeChallenges.map((challenge: Challenge) => (
                   <ChallengeCard key={challenge.id} challenge={challenge} />
                 ))}
               </div>
@@ -297,7 +317,7 @@ export function DashboardContent() {
           <div className="relative z-10">
             {achievements.length > 0 ? (
               <div className="grid grid-cols-2 gap-3">
-                {achievements.slice(0, 4).map((achievement: any) => (
+                {achievements.slice(0, 4).map((achievement: Achievement) => (
                   <AchievementCard key={achievement.id} achievement={achievement} />
                 ))}
               </div>
@@ -314,7 +334,7 @@ export function DashboardContent() {
 
       {/* 5. Activity Radar (Timeline) */}
       <div className="glass-card rounded-[32px] p-8 border border-white/5 relative overflow-hidden group">
-        <ActivityTimeline activities={(currentUser as any).activities || []} maxItems={10} />
+        <ActivityTimeline activities={currentUser.activities || []} maxItems={10} />
       </div>
     </div>
   );

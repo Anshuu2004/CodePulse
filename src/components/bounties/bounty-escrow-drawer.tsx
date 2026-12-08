@@ -52,6 +52,16 @@ export interface BountyEscrowDrawerProps {
   onClaimSubmit?: (bountyId: string, prUrl: string, txHash: string) => void;
 }
 
+function deriveFallbackEscrowHash(seed: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const hex = (hash >>> 0).toString(16).padStart(8, "0");
+  return `0xescrow_${hex}`;
+}
+
 export function BountyEscrowDrawer({
   isOpen,
   onClose,
@@ -72,9 +82,9 @@ export function BountyEscrowDrawer({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [copiedHash, setCopiedHash] = useState(false);
 
+  const fallbackTxSeed = bounty?.id ?? `${pledgeRepo}#${pledgeIssueNum}`;
   const activeTxHash =
-    bounty?.escrowTxHash ||
-    `0xescrow_${Math.random().toString(16).substring(2, 10)}${Date.now().toString(16).substring(4)}`;
+    bounty?.escrowTxHash || deriveFallbackEscrowHash(fallbackTxSeed);
 
   const handleCopyTx = () => {
     if (navigator?.clipboard) {

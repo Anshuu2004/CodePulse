@@ -16,7 +16,7 @@ describe('ReactionCanvas Component (#537 Canvas Physics & Live Hype Meter)', () 
       rotate: vi.fn(),
       fillText: vi.fn(),
       scale: vi.fn(),
-    } as any);
+    } as unknown as CanvasRenderingContext2D);
 
     // Mock requestAnimationFrame and cancelAnimationFrame
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
@@ -160,5 +160,27 @@ describe('ReactionCanvas Component (#537 Canvas Physics & Live Hype Meter)', () 
     // Key '4' triggers 🤯
     fireEvent.keyDown(window, { key: '4' });
     expect(onReactSpy).toHaveBeenCalledWith('🤯');
+  });
+
+  it('derives controlled hypeIndex directly from props across updates', () => {
+    const { rerender } = render(
+      <ReactionCanvas
+        battleId="battle_controlled_hype"
+        currentHypeIndex={20}
+        enableAudio={false}
+      />
+    );
+
+    expect(screen.getByTestId('hype-value')).toHaveTextContent('20');
+
+    rerender(
+      <ReactionCanvas
+        battleId="battle_controlled_hype"
+        currentHypeIndex={75}
+        enableAudio={false}
+      />
+    );
+
+    expect(screen.getByTestId('hype-value')).toHaveTextContent('75');
   });
 });

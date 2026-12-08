@@ -4,7 +4,7 @@ import {
   UnauthorizedException,
   Optional,
 } from '@nestjs/common';
-import { createHash, createHmac, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { RedisService } from '../../common/redis/redis.service';
 
 export interface TokenPair {
@@ -180,8 +180,13 @@ export class TokenRotationService {
       const [header, payload, sig] = parts;
       const secret = secretOverride || process.env.JWT_SECRET || 'codepulse-token-family-default-secret-key';
       const expectedSig = createHmac('sha256', secret).update(`${header}.${payload}`).digest('base64url');
+      const sigBuffer = Buffer.from(sig, 'utf8');
+      const expectedSigBuffer = Buffer.from(expectedSig, 'utf8');
 
-      if (sig !== expectedSig) {
+      if (
+        sigBuffer.length !== expectedSigBuffer.length ||
+        !timingSafeEqual(sigBuffer, expectedSigBuffer)
+      ) {
         return { valid: false, error: 'Invalid cryptographic signature' };
       }
 

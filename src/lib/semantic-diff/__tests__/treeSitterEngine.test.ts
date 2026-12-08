@@ -107,4 +107,30 @@ def validate_token(token):
             mutations[0].complexityDelta.beforeBranches
         );
     });
+
+    it('treats Python boolean "or" guards inside loops as additional branches without changing TS identifier behavior', async () => {
+        const beforePy = `
+def scan(items):
+    for item in items:
+        if item.active:
+            return item
+    return None
+`;
+        const afterPy = `
+def scan(items):
+    for item in items:
+        if item.active or item.pinned:
+            return item
+    return None
+`;
+        const mutations = await analyzeFileSemanticDiff({
+            filePath: 'worker/scanner.py',
+            beforeCode: beforePy,
+            afterCode: afterPy,
+        });
+        expect(mutations).toHaveLength(1);
+        expect(mutations[0].kind).toBe('control_flow_alteration');
+        expect(mutations[0].complexityDelta.beforeBranches).toBe(1);
+        expect(mutations[0].complexityDelta.afterBranches).toBe(2);
+    });
 });

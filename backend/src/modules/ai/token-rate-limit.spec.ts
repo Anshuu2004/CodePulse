@@ -1,33 +1,17 @@
-import assert from 'node:assert/strict';
-import test from 'node:test';
+import { TokenRateLimitService } from './token-rate-limit.service';
 
-class TokenRateLimitService {
-  constructor() {
-    this.userBuckets = new Map();
-  }
+describe('TokenRateLimitService (#7553)', () => {
+  it('enforces per-tier token budgets and records completions', () => {
+    const limiter = new TokenRateLimitService();
 
-  checkAndConsume(userId, tokensRequested, tier = 'FREE') {
-    let bucket = this.userBuckets.get(userId);
-    if (!bucket) {
-      const maxTokens = tier === 'PRO' ? 250000 : 50000;
-      bucket = { userId, remainingTokens: maxTokens };
-      this.userBuckets.set(userId, bucket);
-    }
-    if (bucket.remainingTokens >= tokensRequested) {
-      bucket.remainingTokens -= tokensRequested;
-      return { allowed: true, remaining: bucket.remainingTokens };
-    }
-    return { allowed: false, remaining: bucket.remainingTokens };
-  }
-}
+    const ok = limiter.checkAndConsume('user-1', 1000, 'FREE');
+    expect(ok).toEqual({ allowed: true, remaining: 49000 });
 
-test('TokenRateLimitService: tracks token consumption and enforces tier boundaries', () => {
-  const limiter = new TokenRateLimitService();
-  const c1 = limiter.checkAndConsume('u-1', 40000, 'FREE');
-  assert.equal(c1.allowed, true);
-  assert.equal(c1.remaining, 10000);
+    limiter.recordCompletion('user-1', 250);
+    expect(limiter.getBucket('user-1')?.completionTokens).toBe(250);
 
-  const c2 = limiter.checkAndConsume('u-1', 20000, 'FREE');
-  assert.equal(c2.allowed, false);
-  assert.equal(c2.remaining, 10000);
+    const overBudget = limiter.checkAndConsume('user-1', 100000, 'FREE');
+    expect(overBudget.allowed).toBe(false);
+    expect(limiter.getBucket('missing')).toBeNull();
+  });
 });

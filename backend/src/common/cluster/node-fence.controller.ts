@@ -5,7 +5,10 @@ import {
   HttpCode,
   HttpStatus,
   Post,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../../modules/auth/guards/jwt-auth.guard';
+import { Roles, RolesGuard, UserRole } from '../guards/roles.guard';
 import type {
   ClusterPartitionStatus,
   NodeFenceState,
@@ -20,6 +23,8 @@ import { SplitBrainDetectorService } from './split-brain-detector.service';
  *
  * Exposes cluster partition telemetry, health heartbeats, and chaos partition injection endpoints.
  */
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller('cluster/split-brain')
 export class NodeFenceController {
   constructor(private readonly splitBrainService: SplitBrainDetectorService) {}

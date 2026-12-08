@@ -9,6 +9,7 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { Logger, OnModuleDestroy } from '@nestjs/common';
+import { WS_CORS_OPTIONS } from '../../common/config/ws-cors';
 
 export type RoomPhase = 'ROOM_INIT' | 'ROUND_COUNTDOWN' | 'ROUND_ACTIVE' | 'ROUND_SCORING' | 'MATCH_RESULT';
 
@@ -22,7 +23,7 @@ export interface BattleRoomState {
   p2: { socketId: string; username: string; score: number; isReady: boolean };
 }
 
-@WebSocketGateway({ namespace: '/battle-room', cors: { origin: '*' } })
+@WebSocketGateway({ namespace: '/battle-room', cors: WS_CORS_OPTIONS })
 export class BattleRoomGateway
   implements OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {

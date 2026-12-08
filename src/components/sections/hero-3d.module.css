@@ -1,0 +1,179 @@
+.heroRoot {
+  background: transparent;
+}
+
+/* CSS Keyframe Animations with prefers-reduced-motion support */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes hero-float {
+    0%, 100% { transform: rotateX(8deg) rotateY(-12deg) translateY(0px) scale(1); }
+    25% { transform: rotateX(10deg) rotateY(-10deg) translateY(-10px) scale(1.005); }
+    50% { transform: rotateX(12deg) rotateY(-7deg) translateY(-20px) scale(1.01); }
+    75% { transform: rotateX(9deg) rotateY(-11deg) translateY(-8px) scale(1.003); }
+  }
+  @keyframes hero-float-card {
+    0%, 100% { transform: translateY(0px) scale(1); }
+    50% { transform: translateY(14px) scale(1.02); }
+  }
+  @keyframes hero-float-reverse {
+    0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
+    50% { transform: translateY(-18px) rotate(3deg) scale(1.03); }
+  }
+  @keyframes hero-float-slow {
+    0%, 100% { transform: translateY(0px) rotate(0deg); }
+    25% { transform: translateY(-6px) rotate(-1deg); }
+    50% { transform: translateY(-14px) rotate(-3deg); }
+    75% { transform: translateY(-4px) rotate(-1deg); }
+  }
+  @keyframes hero-float-gentle {
+    0%, 100% { transform: translateY(0px) translateX(0px) rotate(0deg); }
+    25% { transform: translateY(-12px) translateX(8px) rotate(1deg); }
+    50% { transform: translateY(2px) translateX(4px) rotate(0deg); }
+    75% { transform: translateY(8px) translateX(-5px) rotate(-1deg); }
+  }
+  @keyframes hero-glow-pulse {
+    0%, 100% { opacity: 0.3; transform: scale(1); }
+    50% { opacity: 0.7; transform: scale(1.1); }
+  }
+  @keyframes hero-line-draw {
+    from { stroke-dashoffset: 600; }
+    to { stroke-dashoffset: 0; }
+  }
+  @keyframes hero-bar-1 {
+    0%, 100% { height: 40%; } 25% { height: 70%; } 50% { height: 30%; } 75% { height: 55%; }
+  }
+  @keyframes hero-bar-2 {
+    0%, 100% { height: 65%; } 25% { height: 40%; } 50% { height: 85%; } 75% { height: 50%; }
+  }
+  @keyframes hero-bar-3 {
+    0%, 100% { height: 45%; } 25% { height: 75%; } 50% { height: 35%; } 75% { height: 60%; }
+  }
+  @keyframes hero-bar-4 {
+    0%, 100% { height: 80%; } 25% { height: 50%; } 50% { height: 90%; } 75% { height: 45%; }
+  }
+  @keyframes hero-bar-5 {
+    0%, 100% { height: 55%; } 25% { height: 80%; } 50% { height: 40%; } 75% { height: 70%; }
+  }
+  @keyframes hero-bar-6 {
+    0%, 100% { height: 70%; } 25% { height: 45%; } 50% { height: 85%; } 75% { height: 55%; }
+  }
+  @keyframes hero-bar-7 {
+    0%, 100% { height: 90%; } 25% { height: 60%; } 50% { height: 75%; } 75% { height: 95%; }
+  }
+  @keyframes hero-donut-spin {
+    from { transform: rotate(-90deg); }
+    to { transform: rotate(270deg); }
+  }
+  @keyframes hero-shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+  @keyframes hero-stat-pulse {
+    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+    50% { transform: scale(1.03); box-shadow: 0 0 20px 2px rgba(56, 189, 248, 0.15); }
+  }
+  @keyframes hero-heatmap-wave {
+    0%, 100% { transform: scaleY(1); opacity: 1; }
+    50% { transform: scaleY(1.4); opacity: 0.8; }
+  }
+  @keyframes hero-particle-float {
+    0% { transform: translateY(0) translateX(0) scale(0); opacity: 0; }
+    10% { opacity: 1; transform: scale(1); }
+    90% { opacity: 0.6; }
+    100% { transform: translateY(-800px) translateX(100px) scale(0.3); opacity: 0; }
+  }
+  @keyframes hero-border-glow {
+    0%, 100% { border-color: rgba(56, 189, 248, 0.1); box-shadow: 0 25px 60px rgba(0,0,0,0.5), 0 0 20px rgba(56,189,248,0.05); }
+    50% { border-color: rgba(56, 189, 248, 0.3); box-shadow: 0 25px 60px rgba(0,0,0,0.5), 0 0 40px rgba(56,189,248,0.15); }
+  }
+  @keyframes hero-chart-dot-pulse {
+    0%, 100% { r: 3; opacity: 0.8; }
+    50% { r: 5; opacity: 1; }
+  }
+  @keyframes hero-trend-arrow {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-3px); }
+  }
+  @keyframes hero-scan-line {
+    0% { top: 0%; opacity: 0; }
+    10% { opacity: 0.6; }
+    90% { opacity: 0.6; }
+    100% { top: 100%; opacity: 0; }
+  }
+
+  .heroRoot :global(.hero-dashboard) { animation: hero-float 7s ease-in-out infinite; }
+  .heroRoot :global(.hero-card-1) { animation: hero-float-card 5s ease-in-out infinite; animation-delay: 0.5s; }
+  .heroRoot :global(.hero-card-2) { animation: hero-float-reverse 6s ease-in-out infinite; animation-delay: 1s; }
+  .heroRoot :global(.hero-card-3) { animation: hero-float-slow 8s ease-in-out infinite; animation-delay: 1.5s; }
+  .heroRoot :global(.hero-card-4) { animation: hero-float-gentle 7s ease-in-out infinite; animation-delay: 2s; }
+  .heroRoot :global(.hero-glow) { animation: hero-glow-pulse 4s ease-in-out infinite; }
+  .heroRoot :global(.hero-chart-line) { animation: hero-line-draw 2s ease-out forwards; stroke-dasharray: 600; stroke-dashoffset: 600; animation-delay: 1s; }
+  .heroRoot :global(.hero-bar-1) { animation: hero-bar-1 3s ease-in-out infinite; }
+  .heroRoot :global(.hero-bar-2) { animation: hero-bar-2 3.5s ease-in-out infinite; animation-delay: 0.2s; }
+  .heroRoot :global(.hero-bar-3) { animation: hero-bar-3 2.8s ease-in-out infinite; animation-delay: 0.4s; }
+  .heroRoot :global(.hero-bar-4) { animation: hero-bar-4 3.2s ease-in-out infinite; animation-delay: 0.6s; }
+  .heroRoot :global(.hero-bar-5) { animation: hero-bar-5 3.7s ease-in-out infinite; animation-delay: 0.3s; }
+  .heroRoot :global(.hero-bar-6) { animation: hero-bar-6 2.9s ease-in-out infinite; animation-delay: 0.5s; }
+  .heroRoot :global(.hero-bar-7) { animation: hero-bar-7 3.4s ease-in-out infinite; animation-delay: 0.7s; }
+  .heroRoot :global(.hero-donut-ring) { animation: hero-donut-spin 8s linear infinite; }
+  .heroRoot :global(.hero-shimmer) { background: linear-gradient(90deg, transparent 0%, rgba(56,189,248,0.08) 50%, transparent 100%); background-size: 200% 100%; animation: hero-shimmer 3s ease-in-out infinite; }
+  .heroRoot :global(.hero-stat-pulse) { animation: hero-stat-pulse 4s ease-in-out infinite; }
+  .heroRoot :global(.hero-border-glow) { animation: hero-border-glow 5s ease-in-out infinite; }
+  .heroRoot :global(.hero-chart-dot) { animation: hero-chart-dot-pulse 2s ease-in-out infinite; }
+  .heroRoot :global(.hero-trend-arrow) { animation: hero-trend-arrow 1.5s ease-in-out infinite; }
+  .heroRoot :global(.hero-scan-line) { animation: hero-scan-line 4s linear infinite; }
+  .heroRoot :global(.hero-particle) { animation: hero-particle-float linear infinite; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .heroRoot :global(.hero-dashboard),
+  .heroRoot :global(.hero-card-1),
+  .heroRoot :global(.hero-card-2),
+  .heroRoot :global(.hero-card-3),
+  .heroRoot :global(.hero-card-4),
+  .heroRoot :global(.hero-glow),
+  .heroRoot :global(.hero-chart-line),
+  .heroRoot :global(.hero-bar-1),
+  .heroRoot :global(.hero-bar-2),
+  .heroRoot :global(.hero-bar-3),
+  .heroRoot :global(.hero-bar-4),
+  .heroRoot :global(.hero-bar-5),
+  .heroRoot :global(.hero-bar-6),
+  .heroRoot :global(.hero-bar-7),
+  .heroRoot :global(.hero-donut-ring),
+  .heroRoot :global(.hero-shimmer),
+  .heroRoot :global(.hero-stat-pulse),
+  .heroRoot :global(.hero-border-glow),
+  .heroRoot :global(.hero-chart-dot),
+  .heroRoot :global(.hero-trend-arrow),
+  .heroRoot :global(.hero-scan-line),
+  .heroRoot :global(.hero-particle),
+  .heroRoot :global(.hero-heatmap-wave) {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .heroRoot :global(.hero-dashboard),
+  .heroRoot :global(.hero-card-1),
+  .heroRoot :global(.hero-card-2),
+  .heroRoot :global(.hero-card-3),
+  .heroRoot :global(.hero-card-4) {
+    transform: none !important;
+  }
+
+  .heroRoot :global(.hero-chart-line) {
+    stroke-dashoffset: 0 !important;
+  }
+
+  .heroRoot :global(.hero-bar-1) { height: 40% !important; }
+  .heroRoot :global(.hero-bar-2) { height: 65% !important; }
+  .heroRoot :global(.hero-bar-3) { height: 45% !important; }
+  .heroRoot :global(.hero-bar-4) { height: 80% !important; }
+  .heroRoot :global(.hero-bar-5) { height: 55% !important; }
+  .heroRoot :global(.hero-bar-6) { height: 70% !important; }
+  .heroRoot :global(.hero-bar-7) { height: 90% !important; }
+
+  .heroRoot :global(.hero-particle),
+  .heroRoot :global(.hero-scan-line) {
+    display: none !important;
+  }
+}

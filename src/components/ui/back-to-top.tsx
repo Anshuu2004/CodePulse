@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useSyncExternalStore, useCallback } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowUp } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -10,20 +10,21 @@ export interface BackToTopProps {
   threshold?: number;
 }
 
+const subscribeWindowScroll = (onStoreChange: () => void) => {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  window.addEventListener("scroll", onStoreChange, { passive: true });
+  return () => window.removeEventListener("scroll", onStoreChange);
+};
+
 export function BackToTop({ className, threshold = 350 }: BackToTopProps) {
-  const [isVisible, setIsVisible] = useState(false);
   const shouldReduceMotion = useReducedMotion();
-
-  const handleScroll = useCallback(() => {
-    if (typeof window === "undefined") return;
-    setIsVisible(window.scrollY > threshold);
-  }, [threshold]);
-
-  useEffect(() => {
-    handleScroll();
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, [handleScroll]);
+  const isVisible = useSyncExternalStore(
+    subscribeWindowScroll,
+    () => (typeof window !== "undefined" ? window.scrollY > threshold : false),
+    () => false,
+  );
 
   const scrollToTop = useCallback(() => {
     if (typeof window === "undefined") return;

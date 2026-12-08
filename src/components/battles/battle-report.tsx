@@ -328,18 +328,21 @@ export function BattleReport({
   selectedBot = null,
   solutionDiff,
 }: BattleReportProps) {
-  const [internalMuted, setInternalMuted] = useState(initialIsMuted);
+  const [muteOverride, setMuteOverride] = useState<{
+    baseMuted: boolean;
+    value: boolean;
+  } | null>(null);
+  const internalMuted =
+    muteOverride && muteOverride.baseMuted === initialIsMuted
+      ? muteOverride.value
+      : initialIsMuted;
   const [copied, setCopied] = useState(false);
   const reportHeadingRef = useRef<HTMLHeadingElement>(null);
+  const hasCelebratedRef = useRef(false);
 
   useEffect(() => {
     reportHeadingRef.current?.focus();
   }, []);
-
-  // Sync mute state if parent passes it
-  useEffect(() => {
-    setInternalMuted(initialIsMuted);
-  }, [initialIsMuted]);
 
   // Score calculation for final report
   const calculateScore = (stats: any) =>
@@ -363,18 +366,25 @@ export function BattleReport({
 
   // Trigger celebration on mount
   useEffect(() => {
+    if (hasCelebratedRef.current) return;
+    hasCelebratedRef.current = true;
+
     // 1. Dual-cannon confetti
     triggerDualCannonConfetti();
 
     // 2. Victory sound effect
     playVictorySound(internalMuted);
-  }, []);
+  }, [internalMuted]);
 
   const handleToggleMute = () => {
     if (onToggleMute) {
       onToggleMute();
     } else {
-      setInternalMuted((prev) => !prev);
+      setMuteOverride((prev) => {
+        const current =
+          prev && prev.baseMuted === initialIsMuted ? prev.value : initialIsMuted;
+        return { baseMuted: initialIsMuted, value: !current };
+      });
     }
   };
 

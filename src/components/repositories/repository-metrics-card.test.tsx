@@ -54,7 +54,7 @@ describe("RepositoryMetricsCard", () => {
 
     expect(screen.getByTestId("tech-radar-section")).toBeInTheDocument();
     expect(screen.getByLabelText("Repository Health & Tech Stack Radar Chart")).toBeInTheDocument();
-    expect(screen.getByText("Architecture")).toBeInTheDocument();
-    expect(screen.getByText("Test Coverage")).toBeInTheDocument();
+    expect(screen.getAllByText("Architecture").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("Test Coverage").length).toBeGreaterThanOrEqual(1);
   });
 });

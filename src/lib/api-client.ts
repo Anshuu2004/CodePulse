@@ -25,7 +25,7 @@ apiClient.interceptors.request.use((config) => {
 export interface ApiResponse<T> {
   success: boolean;
   data: T;
-  meta?: any;
+  meta?: Record<string, unknown>;
   timestamp: string;
 }
 

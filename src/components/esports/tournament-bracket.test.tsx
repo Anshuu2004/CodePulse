@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import React from "react";
 import { TournamentBracket } from "./tournament-bracket";
 
@@ -45,22 +45,29 @@ describe("TournamentBracket", () => {
     const searchInput = screen.getByPlaceholderText("Search team or round...");
     fireEvent.change(searchInput, { target: { value: "GlitchHunters" } });
 
-    expect(screen.getByText("GlitchHunters")).toBeInTheDocument();
+    expect(screen.getAllByText("GlitchHunters").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("match-card-ub-m1")).toBeInTheDocument();
+    expect(screen.getByTestId("match-card-lb-m1")).toBeInTheDocument();
     expect(screen.queryByText("ZeroDay Syndicate")).not.toBeInTheDocument();
   });
 
-  it("opens match detail dialog when match card is clicked", () => {
+  it("opens match detail dialog when match card is clicked or activated by keyboard", () => {
     const onSelectMatchMock = vi.fn();
     render(<TournamentBracket onSelectMatch={onSelectMatchMock} />);
 
     const matchCard = screen.getByTestId("match-card-ub-m1");
+    expect(matchCard).toHaveAttribute(
+      "aria-label",
+      "Match #1: CyberPulse Core vs GlitchHunters (Upper Quarterfinals)"
+    );
     fireEvent.click(matchCard);
 
     expect(onSelectMatchMock).toHaveBeenCalledWith(
       expect.objectContaining({ id: "ub-m1" })
     );
-    expect(screen.getByTestId("match-detail-dialog")).toBeInTheDocument();
-    expect(screen.getByText("Upper Quarterfinals")).toBeInTheDocument();
+    const dialog = screen.getByTestId("match-detail-dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByText("Upper Quarterfinals")).toBeInTheDocument();
   });
 
   it("displays LIVE badge for live matches", () => {

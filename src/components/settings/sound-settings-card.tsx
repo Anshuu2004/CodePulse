@@ -27,12 +27,16 @@ export function SoundSettingsCard() {
     setEnabled(value);
     audioManager.setEnabled(value);
     if (value) {
-      const active = await audioManager.resumeContext();
-      if (!active && audioManager.isSuspended()) {
+      try {
+        const active = await audioManager.resumeContext();
+        if (!active && audioManager.isSuspended()) {
+          setIsBlocked(true);
+        } else {
+          setIsBlocked(false);
+          audioManager.playPreviewChime();
+        }
+      } catch {
         setIsBlocked(true);
-      } else {
-        setIsBlocked(false);
-        audioManager.playPreviewChime();
       }
     } else {
       setIsBlocked(false);
@@ -40,9 +44,17 @@ export function SoundSettingsCard() {
   };
 
   const handleUnlockAudio = async () => {
-    await audioManager.resumeContext();
-    setIsBlocked(false);
-    audioManager.playPreviewChime();
+    try {
+      const active = await audioManager.resumeContext();
+      if (!active && audioManager.isSuspended()) {
+        setIsBlocked(true);
+        return;
+      }
+      setIsBlocked(false);
+      audioManager.playPreviewChime();
+    } catch {
+      setIsBlocked(true);
+    }
   };
 
   return (

@@ -256,7 +256,7 @@ export const CustomChallengeModal: React.FC<CustomChallengeModalProps> = ({
 
         {/* Step Contents */}
         <div className="min-h-[280px]">
-          <AnimatePresence mode="wait">
+          <AnimatePresence>
             {/* Step 1: Basics */}
             {currentStep === 1 && (
               <motion.div

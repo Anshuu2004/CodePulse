@@ -159,7 +159,7 @@ describe("Sheet Component", () => {
   it("exports sheetVariants cva helper with default options", () => {
     const defaultClasses = sheetVariants()
     expect(defaultClasses).toContain("fixed")
-    expect(defaultClasses).toContain("z-50")
+    expect(defaultClasses).toContain("z-[70]")
     expect(defaultClasses).toContain("right-0")
   })
 })
