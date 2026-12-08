@@ -1,10 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ProfileHistoryService } from './profile-history.service';
+import {
+  type BiTemporalDeveloperSnapshot,
+  ProfileHistoryService,
+} from './profile-history.service';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { PrivacyService } from './privacy.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { Tier } from '@prisma/client';
+import { Tier } from './dto/profile-history.dto';
 import { NotFoundException } from '@nestjs/common';
 
 describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)', () => {
@@ -20,12 +23,19 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
 
   const mockPrismaService = {
     user: {
-      findUnique: jest.fn().mockImplementation((args) => {
-        if (args.where.id === mockUser.id || args.where.username === mockUser.username) {
-          return Promise.resolve(mockUser);
-        }
-        return Promise.resolve(null);
-      }),
+      findUnique: jest
+        .fn()
+        .mockImplementation(
+          (args: { where: { id?: string; username?: string } }) => {
+            if (
+              args.where.id === mockUser.id ||
+              args.where.username === mockUser.username
+            ) {
+              return Promise.resolve(mockUser);
+            }
+            return Promise.resolve(null);
+          },
+        ),
     },
     $executeRawUnsafe: jest.fn().mockResolvedValue(1),
   };
@@ -105,11 +115,16 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
       expect(slice2.isCurrent).toBe(true);
 
       // Verify the previous slice was closed at March 1, 2026
-      const janSnapshot = await service.getProfileAt(mockUser.id, '2026-02-01T00:00:00.000Z');
+      const janSnapshot = await service.getProfileAt(
+        mockUser.id,
+        '2026-02-01T00:00:00.000Z',
+      );
       expect(janSnapshot).not.toBeNull();
       expect(janSnapshot?.eloRating).toBe(1200);
       expect(janSnapshot?.tier).toBe(Tier.BRONZE);
-      expect(janSnapshot?.validTo).toEqual(new Date('2026-03-01T00:00:00.000Z'));
+      expect(janSnapshot?.validTo).toEqual(
+        new Date('2026-03-01T00:00:00.000Z'),
+      );
       expect(janSnapshot?.isCurrent).toBe(false);
     });
   });
@@ -147,7 +162,10 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
 
     it('should query exact developer state at tournament start date (Jan 15, 2026)', async () => {
       const start = performance.now();
-      const snapshot = await service.getProfileAt(mockUser.id, '2026-01-15T12:00:00.000Z');
+      const snapshot = await service.getProfileAt(
+        mockUser.id,
+        '2026-01-15T12:00:00.000Z',
+      );
       const elapsed = performance.now() - start;
 
       expect(elapsed).toBeLessThan(10); // Under 10ms SLA
@@ -158,7 +176,10 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
     });
 
     it('should query exact developer state mid-season (April 20, 2026)', async () => {
-      const snapshot = await service.getProfileAt(mockUser.id, '2026-04-20T00:00:00.000Z');
+      const snapshot = await service.getProfileAt(
+        mockUser.id,
+        '2026-04-20T00:00:00.000Z',
+      );
 
       expect(snapshot).not.toBeNull();
       expect(snapshot?.eloRating).toBe(1500);
@@ -167,7 +188,10 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
     });
 
     it('should query current state at recent date (August 1, 2026)', async () => {
-      const snapshot = await service.getProfileAt(mockUser.id, '2026-08-01T00:00:00.000Z');
+      const snapshot = await service.getProfileAt(
+        mockUser.id,
+        '2026-08-01T00:00:00.000Z',
+      );
 
       expect(snapshot).not.toBeNull();
       expect(snapshot?.eloRating).toBe(1850);
@@ -177,12 +201,18 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
     });
 
     it('should return null when querying before developer profile creation (2025-12-01)', async () => {
-      const snapshot = await service.getProfileAt(mockUser.id, '2025-12-01T00:00:00.000Z');
+      const snapshot = await service.getProfileAt(
+        mockUser.id,
+        '2025-12-01T00:00:00.000Z',
+      );
       expect(snapshot).toBeNull();
     });
 
     it('should query by username cleanly', async () => {
-      const snapshot = await service.getProfileAt('octocat', '2026-03-15T00:00:00.000Z');
+      const snapshot = await service.getProfileAt(
+        'octocat',
+        '2026-03-15T00:00:00.000Z',
+      );
       expect(snapshot).not.toBeNull();
       expect(snapshot?.tier).toBe(Tier.SILVER);
     });
@@ -190,9 +220,6 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
 
   describe('3. Bi-Temporal State Queries (Valid-Time & System-Time As-Of)', () => {
     it('should evaluate what the system knew at system-time T1 about valid-time V', async () => {
-      const t1System = new Date('2026-01-01T10:00:00.000Z');
-      const t2System = new Date('2026-01-05T10:00:00.000Z');
-
       // 1. Initial recording on Jan 1: Elo is 1200 for valid date Jan 1
       await service.recordProfileMutation({
         userId: mockUser.id,
@@ -276,7 +303,7 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
     it('should return historical snapshot via GET :username/history?at=2026-06-01T00:00:00Z', async () => {
       const response = (await controller.getDeveloperProfileHistory('octocat', {
         at: '2026-06-01T00:00:00.000Z',
-      })) as any;
+      })) as BiTemporalDeveloperSnapshot;
 
       expect(response).toBeDefined();
       expect(response.eloRating).toBe(1350);
@@ -298,7 +325,7 @@ describe('ProfileHistoryService & Bi-Temporal Historical Data Versioning (#385)'
       });
 
       expect(Array.isArray(timeline)).toBe(true);
-      expect((timeline as any[]).length).toBeGreaterThanOrEqual(1);
+      expect((timeline as unknown[]).length).toBeGreaterThanOrEqual(1);
     });
   });
 });
